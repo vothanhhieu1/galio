@@ -1,6 +1,6 @@
 # Docker Registry (Phase 3)
 
-Private Docker image registry with **HTTPS (Let's Encrypt)**, **basic auth**, **web UI**, optional **S3 storage**, and **CI/CD** integration. Caddy reverse proxy in front. Uses **Registry v3** (distribution/distribution v3.0.0). Uses **Registry v3** (distribution/distribution v3.0.0).
+Private Docker image registry with **HTTPS (Let's Encrypt)**, **basic auth**, **web UI**, optional **S3 storage**, and **CI/CD** integration. Caddy reverse proxy in front. Uses **Registry v3** (distribution/distribution v3.0.0) and **MinIO** for storage.
 
 ## Prerequisites
 
@@ -79,15 +79,25 @@ curl -u USER:PASS https://registry.example.com/v2/myapp/tags/list
 docker compose down
 ```
 
-Data persists in the `registry-data` volume. Let's Encrypt certificates persist in `caddy_data`.
+Data persists in MinIO (`minio_data` volume). Let's Encrypt certificates persist in `caddy_data`.
 
-## Optional: S3 Storage
+## MinIO Storage
 
-To use S3-compatible storage (AWS S3, MinIO, etc.) instead of local volumes:
+Registry uses **MinIO** (S3-compatible) for image storage by default.
 
-1. Uncomment the S3 environment variables in `docker-compose.yml` (registry service).
-2. Add the S3 variables to `.env` (see `.env.example`).
-3. Remove or rename the `registry-data` volume mount for the registry service when using S3.
+- **MinIO ports**: Not exposed (internal only – accessible by registry and minio-init)
+- Set `MINIO_ROOT_USER` and `MINIO_ROOT_PASSWORD` in `.env` for production
+
+## Garbage Collection & Retention
+
+- **GC**: `./scripts/garbage-collect.sh` (use `--dry-run` to preview)
+- **Retention**: `./scripts/retention-policy.sh <repo> <keep_count> [exclude_tags]`
+- [docs/GARBAGE_COLLECTION.md](docs/GARBAGE_COLLECTION.md) – GC details
+- [docs/RETENTION_RULES.md](docs/RETENTION_RULES.md) – retention rules reference
+
+## Production
+
+See [docs/PRODUCTION.md](docs/PRODUCTION.md) for security, backups, monitoring, and HA checklist.
 
 ## CI/CD Integration
 
@@ -109,7 +119,7 @@ Choose a UI by using the appropriate compose file:
 
 | Path | Purpose |
 |------|---------|
-| `docker-compose.yml` | Registry + Joxit UI + Caddy (default) |
+| `docker-compose.yml` | Registry + MinIO + Joxit UI + Caddy |
 | `docker-compose.ui.quiq.yml` | Override: use Quiq UI instead |
 | `docker-compose.ui.none.yml` | Override: no UI |
 | `caddy/Caddyfile` | Caddy reverse proxy, Let's Encrypt, basic auth |

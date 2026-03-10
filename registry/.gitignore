@@ -9,3 +9,6 @@ certs/
 
 # Auth config
 config/auth/
+
+# Generated GC config (contains secrets)
+config/registry-gc.yml
