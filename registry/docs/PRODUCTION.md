@@ -19,7 +19,7 @@ Steps to make your registry production-ready.
 | **Resource limits** | Set `deploy.resources` to prevent runaway usage |
 | **Backups** | Backup MinIO data (`minio_data` volume) and Caddy certs (`caddy_data`) |
 | **Restart policy** | `unless-stopped` (already set) |
-| **Tag retention** | Keep n and n-1: `./scripts/retention-policy.sh <repo> 2 "latest"` – see [RETENTION_RULES.md](RETENTION_RULES.md) |
+| **Tag retention** | Prod (n and n-1) and nonprod (last only) by tag: `./scripts/retention-policy.sh <repo> 2 1 "v*" "dev-*,staging-*,pr-*" "latest"` – see [RETENTION_RULES.md](RETENTION_RULES.md) |
 
 ## Monitoring
 
