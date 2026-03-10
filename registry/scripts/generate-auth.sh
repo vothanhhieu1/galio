@@ -24,5 +24,15 @@ else
     HASH=$(docker run --rm --entrypoint htpasswd httpd:2 -Bbn "$USER" "$PASS" | cut -d: -f2)
 fi
 
-echo "basicauth * $USER $HASH" > caddy-users.caddy
+# Use basic_auth block format (basicauth deprecated in Caddy v2.8+)
+# Quote username if it contains @ or spaces
+if [[ "$USER" == *"@"* ]] || [[ "$USER" == *" "* ]]; then
+    echo "basic_auth * {" > caddy-users.caddy
+    echo "    \"$USER\" $HASH" >> caddy-users.caddy
+else
+    echo "basic_auth * {" > caddy-users.caddy
+    echo "    $USER $HASH" >> caddy-users.caddy
+fi
+echo "}" >> caddy-users.caddy
 echo "Auth file created at $AUTH_DIR/caddy-users.caddy"
+echo "Restart Caddy: docker compose restart caddy"
