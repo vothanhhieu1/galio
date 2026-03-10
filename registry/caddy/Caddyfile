@@ -1,0 +1,13 @@
+# Set REGISTRY_DOMAIN in .env (e.g. registry.example.com)
+# Caddy automatically obtains and renews Let's Encrypt certificates
+# Defaults to localhost if not set (uses Caddy's internal CA)
+{$REGISTRY_DOMAIN:localhost} {
+    import /etc/caddy/auth/caddy-users.caddy
+
+    # Registry UI (Joxit:80, Quiq:8000)
+    reverse_proxy registry-ui:{$REGISTRY_UI_PORT:80} {
+        transport http {
+            read_timeout 900s
+        }
+    }
+}

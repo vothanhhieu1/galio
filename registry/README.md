@@ -1,0 +1,131 @@
+# Docker Registry (Phase 3)
+
+Private Docker image registry with **HTTPS (Let's Encrypt)**, **basic auth**, **web UI**, optional **S3 storage**, and **CI/CD** integration. Caddy reverse proxy in front. Uses **Registry v3** (distribution/distribution v3.0.0). Uses **Registry v3** (distribution/distribution v3.0.0).
+
+## Prerequisites
+
+- Docker and Docker Compose
+- **Domain name** with DNS pointing to your registry host
+- Ports **80** and **443** open and reachable (Let's Encrypt needs port 80 for ACME challenge)
+- `htpasswd` (from `apache2-utils` on Ubuntu) or Docker (for auth generation)
+- Bash (use WSL or Git Bash on Windows for the setup scripts)
+
+## Setup (First Time)
+
+### 1. Configure your domain
+
+```bash
+cd registry
+cp .env.example .env
+# Edit .env and set your domain, e.g.:
+# REGISTRY_DOMAIN=registry.example.com
+```
+
+Ensure DNS for your domain points to the host running the registry.
+
+### 2. Generate auth credentials
+
+```bash
+chmod +x scripts/*.sh
+./scripts/generate-auth.sh
+# Enter username and password when prompted
+# Use -f to overwrite: ./scripts/generate-auth.sh -f
+```
+
+### 3. Start the registry
+
+```bash
+docker compose up -d
+```
+
+Caddy will automatically obtain a Let's Encrypt certificate on the first request. Certificates are stored in the `caddy_data` volume and renewed automatically.
+
+### 4. Access the Web UI
+
+Open `https://registry.example.com` in your browser. Use the same credentials as `docker login`. The UI lets you browse images, view tags, and delete images.
+
+## Configure Docker Client
+
+Let's Encrypt certificates are trusted by default. **No** `insecure-registries` configuration needed.
+
+## Push Images
+
+```bash
+# Login (use credentials from generate-auth.sh)
+docker login registry.example.com
+
+# Tag and push
+docker tag myapp:latest registry.example.com/myapp:latest
+docker push registry.example.com/myapp:latest
+```
+
+## Pull Images
+
+```bash
+docker login registry.example.com
+docker pull registry.example.com/myapp:latest
+```
+
+## Verify
+
+```bash
+curl -u USER:PASS https://registry.example.com/v2/_catalog
+curl -u USER:PASS https://registry.example.com/v2/myapp/tags/list
+```
+
+## Stop
+
+```bash
+docker compose down
+```
+
+Data persists in the `registry-data` volume. Let's Encrypt certificates persist in `caddy_data`.
+
+## Optional: S3 Storage
+
+To use S3-compatible storage (AWS S3, MinIO, etc.) instead of local volumes:
+
+1. Uncomment the S3 environment variables in `docker-compose.yml` (registry service).
+2. Add the S3 variables to `.env` (see `.env.example`).
+3. Remove or rename the `registry-data` volume mount for the registry service when using S3.
+
+## CI/CD Integration
+
+See [docs/CI_CD.md](docs/CI_CD.md) for examples with GitHub Actions, GitLab CI, and Jenkins.
+
+## Registry UI Options
+
+Choose a UI by using the appropriate compose file:
+
+| UI | Command | Description |
+|----|---------|-------------|
+| **Joxit** (default) | `docker compose up -d` | Full-featured: browse, delete, search, tag history |
+| **Quiq** | `docker compose -f docker-compose.yml -f docker-compose.ui.quiq.yml up -d` | Lightweight, event listener, tag purging |
+| **None** | `docker compose -f docker-compose.yml -f docker-compose.ui.none.yml up -d` | No UI, Caddy proxies directly to registry (for custom UI) |
+
+**Building your own UI?** See [docs/CUSTOM_UI.md](docs/CUSTOM_UI.md) for API reference and setup.
+
+## Files
+
+| Path | Purpose |
+|------|---------|
+| `docker-compose.yml` | Registry + Joxit UI + Caddy (default) |
+| `docker-compose.ui.quiq.yml` | Override: use Quiq UI instead |
+| `docker-compose.ui.none.yml` | Override: no UI |
+| `caddy/Caddyfile` | Caddy reverse proxy, Let's Encrypt, basic auth |
+| `scripts/generate-auth.sh` | Create Caddy basicauth config |
+| `config/auth/` | Caddy auth config (gitignored, created by script) |
+| `docs/CI_CD.md` | CI/CD integration examples |
+| `.env` | Domain and optional S3 config (copy from .env.example) |
+
+## Registry v3 Notes
+
+- **Released**: April 2025 (distribution/distribution v3.0.0)
+- **API**: OCI Distribution Spec, `/v2` API unchanged – existing clients work
+- **Config path**: `/etc/distribution/config.yml` (v2 used `/etc/docker/registry/config.yml`)
+- **Removed**: OSS and Swift storage drivers
+- **Joxit UI**: Supports both v2 and v3 registries
+
+## Local Development (Without Domain)
+
+For testing without a public domain, set `REGISTRY_DOMAIN=localhost` in `.env`. Caddy will use its internal CA. Add `localhost` to Docker's `insecure-registries` to push/pull.

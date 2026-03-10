@@ -1,0 +1,67 @@
+services:
+  registry:
+    image: registry:3
+    container_name: docker-registry
+    restart: unless-stopped
+    networks:
+      - registry-net
+    volumes:
+      - registry-data:/var/lib/registry
+    environment:
+      REGISTRY_STORAGE_DELETE_ENABLED: "true"
+      REGISTRY_LOG_LEVEL: info
+      # Optional: S3 storage (uncomment and set when using S3)
+      # REGISTRY_STORAGE: s3
+      # REGISTRY_STORAGE_S3_REGION: ${REGISTRY_S3_REGION:-us-east-1}
+      # REGISTRY_STORAGE_S3_BUCKET: ${REGISTRY_S3_BUCKET}
+      # REGISTRY_STORAGE_S3_ACCESSKEY: ${REGISTRY_S3_ACCESSKEY}
+      # REGISTRY_STORAGE_S3_SECRETKEY: ${REGISTRY_S3_SECRETKEY}
+      # REGISTRY_STORAGE_S3_REGIONENDPOINT: ${REGISTRY_S3_ENDPOINT}
+      # For S3-compatible (MinIO, etc.): REGISTRY_STORAGE_S3_REGIONENDPOINT
+
+  registry-ui:
+    image: joxit/docker-registry-ui:2
+    container_name: registry-ui
+    restart: unless-stopped
+    networks:
+      - registry-net
+    environment:
+      SINGLE_REGISTRY: "true"
+      REGISTRY_TITLE: "Docker Registry"
+      REGISTRY_URL: "https://${REGISTRY_DOMAIN:-localhost}"
+      REGISTRY_SECURED: "true"
+      DELETE_IMAGES: "true"
+      SHOW_CONTENT_DIGEST: "true"
+      NGINX_PROXY_PASS_URL: "http://registry:5000"
+      NGINX_RESOLVER: "127.0.0.11"
+      CATALOG_ELEMENTS_LIMIT: "1000"
+
+  caddy:
+    image: caddy:alpine
+    container_name: registry-caddy
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      REGISTRY_DOMAIN: ${REGISTRY_DOMAIN:-localhost}
+      REGISTRY_UI_PORT: "80"
+    volumes:
+      - ./caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./config/auth:/etc/caddy/auth:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    networks:
+      - registry-net
+    depends_on:
+      - registry
+      - registry-ui
+
+volumes:
+  registry-data:
+  caddy_data:
+  caddy_config:
+
+networks:
+  registry-net:
+    driver: bridge

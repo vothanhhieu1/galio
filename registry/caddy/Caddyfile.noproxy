@@ -1,0 +1,11 @@
+# No UI: Caddy proxies directly to registry
+{$REGISTRY_DOMAIN:localhost} {
+    import /etc/caddy/auth/caddy-users.caddy
+
+    reverse_proxy registry:5000 {
+        header_up Docker-Distribution-Api-Version registry/2.0
+        transport http {
+            read_timeout 900s
+        }
+    }
+}

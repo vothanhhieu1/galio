@@ -1,0 +1,11 @@
+# Environment (contains domain)
+.env
+
+# TLS certs (self-signed fallback)
+certs/
+*.pem
+*.crt
+*.key
+
+# Auth config
+config/auth/
