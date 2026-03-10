@@ -1,10 +1,13 @@
 #!/bin/bash
 # Apply retention: keep last N tags per repo. Delete the rest, then run GC.
-# Usage (simple): ./retention-policy.sh <repo> <keep_count> [exclude_tags]
-# Usage (by tag): ./retention-policy.sh <repo> <prod_keep> <nonprod_keep> <prod_pattern> <nonprod_pattern> [exclude_tags]
-# Example: ./retention-policy.sh myapp 10 latest,main
-# Example: ./retention-policy.sh myapp 2 1 "v*" "dev-*,staging-*,pr-*" "latest"
+# Usage (simple):   ./retention-policy.sh <repo> <keep_count> [exclude_tags]
+# Usage (by tag):   ./retention-policy.sh <repo> <prod_keep> <nonprod_keep> <prod_pattern> <nonprod_pattern> [exclude_tags]
+# Example:          ./retention-policy.sh myapp 10 latest,main
+# Example:          ./retention-policy.sh myapp 2 1 "v*" "dev-*,staging-*,pr-*" "latest"
+# Dry run:          DRY_RUN=1 ./retention-policy.sh myapp 10
 set -e
+
+DRY_RUN="${DRY_RUN:-0}"
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REGISTRY_DIR="$(dirname "$SCRIPT_DIR")"
@@ -61,7 +64,27 @@ else
     echo "Repo: $REPO, keep: $KEEP, exclude: $EXCLUDE"
 fi
 
-TAGS=$(curl -s -u "$USER:$PASS" "$REGISTRY_URL/v2/$REPO/tags/list?n=1000" | jq -r '.tags[]?' 2>/dev/null || true)
+# Fetch all tags with pagination (follow Link headers)
+fetch_all_tags() {
+    local url="$REGISTRY_URL/v2/$REPO/tags/list?n=1000"
+    local all_tags=""
+    while [ -n "$url" ]; do
+        local response
+        response=$(curl -s -D - -u "$USER:$PASS" "$url")
+        local body
+        body=$(echo "$response" | sed '1,/^\r$/d')
+        local tags
+        tags=$(echo "$body" | jq -r '.tags[]?' 2>/dev/null || true)
+        all_tags="${all_tags:+$all_tags$'\n'}$tags"
+        # Parse Link header for next page
+        local link
+        link=$(echo "$response" | grep -i '^Link:' | grep 'rel="next"' | sed 's/.*<\([^>]*\)>.*/\1/' || true)
+        url="$link"
+    done
+    echo "$all_tags" | grep -v '^$' || true
+}
+
+TAGS=$(fetch_all_tags)
 if [ -z "$TAGS" ]; then
     echo "No tags found or repo does not exist."
     exit 0
@@ -74,11 +97,19 @@ delete_tag() {
     local tag="$1"
     local digest
     digest=$(curl -s -I -u "$USER:$PASS" \
-        -H "Accept: application/vnd.docker.distribution.manifest.v2+json" \
-        "$REGISTRY_URL/v2/$REPO/manifests/$tag" | grep -i "Docker-Content-Digest" | awk '{print $2}' | tr -d '\r')
+        -H "Accept: application/vnd.docker.distribution.manifest.v2+json,application/vnd.oci.image.manifest.v1+json,application/vnd.oci.image.index.v1+json" \
+        "$REGISTRY_URL/v2/$REPO/manifests/$tag" \
+        | grep -i "Docker-Content-Digest\|OCI-Content-Digest" \
+        | awk '{print $2}' | tr -d '\r' | head -1)
     if [ -n "$digest" ]; then
-        echo "Deleting $REPO:$tag"
-        curl -s -X DELETE -u "$USER:$PASS" "$REGISTRY_URL/v2/$REPO/manifests/$digest" > /dev/null
+        if [ "$DRY_RUN" = "1" ]; then
+            echo "[dry-run] Would delete $REPO:$tag ($digest)"
+        else
+            echo "Deleting $REPO:$tag"
+            curl -s -X DELETE -u "$USER:$PASS" "$REGISTRY_URL/v2/$REPO/manifests/$digest" > /dev/null
+        fi
+    else
+        echo "Warning: could not resolve digest for $REPO:$tag, skipping"
     fi
 }
 
@@ -138,4 +169,8 @@ else
     done < <(echo "$TAGS" | sort -rV)
 fi
 
-echo "Done. Run ./garbage-collect.sh to reclaim disk space."
+if [ "$DRY_RUN" = "1" ]; then
+    echo "Done (dry-run). No tags were deleted."
+else
+    echo "Done. Run ./garbage-collect.sh to reclaim disk space."
+fi
