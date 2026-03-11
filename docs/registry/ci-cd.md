@@ -115,3 +115,58 @@ echo "$REGISTRY_PASSWORD" | docker login -u "$REGISTRY_USERNAME" --password-stdi
 docker pull registry.example.com/myapp:latest
 docker run -d --name myapp registry.example.com/myapp:latest
 ```
+
+---
+
+## Multi-Architecture Builds
+
+Build and push images for both `linux/amd64` and `linux/arm64` using `docker buildx`.
+
+### GitHub Actions
+
+```yaml
+jobs:
+  build-and-push:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@v3
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Login to registry
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ vars.REGISTRY_DOMAIN }}
+          username: ${{ secrets.REGISTRY_USERNAME }}
+          password: ${{ secrets.REGISTRY_PASSWORD }}
+
+      - name: Build and push multi-arch
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: |
+            ${{ vars.REGISTRY_DOMAIN }}/myapp:${{ github.sha }}
+            ${{ vars.REGISTRY_DOMAIN }}/myapp:latest
+```
+
+### Generic (CLI)
+
+```bash
+# Create a builder with multi-platform support
+docker buildx create --use --name multiarch
+
+# Build and push in one step
+docker buildx build \
+  --platform linux/amd64,linux/arm64 \
+  --tag registry.example.com/myapp:latest \
+  --push \
+  .
+```
+
+> **Note:** The target host must support the pushed architecture. Running an `arm64` image on an `amd64` host requires QEMU emulation.

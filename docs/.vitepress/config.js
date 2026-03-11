@@ -18,6 +18,8 @@ export default {
             { text: 'Production Checklist', link: '/registry/production' },
             { text: 'CI/CD Integration', link: '/registry/ci-cd' },
             { text: 'Custom UI', link: '/registry/custom-ui' },
+            { text: 'Upgrade Guide', link: '/registry/upgrade' },
+            { text: 'Troubleshooting', link: '/registry/troubleshooting' },
           ],
         },
       ],

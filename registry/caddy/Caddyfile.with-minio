@@ -1,0 +1,21 @@
+# Caddyfile with MinIO console (used by docker-compose.minio-console.yml overlay)
+{$REGISTRY_DOMAIN:localhost} {
+    import /etc/caddy/auth/caddy-users.caddy
+
+    reverse_proxy registry-ui:{$REGISTRY_UI_PORT:80} {
+        transport http {
+            read_timeout 900s
+        }
+    }
+}
+
+# MinIO web console — set MINIO_CONSOLE_DOMAIN in .env
+{$MINIO_CONSOLE_DOMAIN:minio.localhost} {
+    import /etc/caddy/auth/caddy-users.caddy
+
+    reverse_proxy minio:9001 {
+        transport http {
+            read_timeout 300s
+        }
+    }
+}

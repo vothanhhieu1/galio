@@ -1,0 +1,28 @@
+# Cron overlay: automated garbage collection and retention
+# Usage: docker compose -f docker-compose.yml -f docker-compose.cron.yml up -d
+# Or:    make cron-up
+#
+# Schedule is defined in config/crontab — edit it before starting.
+services:
+  registry-cron:
+    image: docker:27-cli
+    container_name: registry-cron
+    restart: unless-stopped
+    environment:
+      TZ: ${TZ:-UTC}
+      COMPOSE_PROJECT_NAME: ${COMPOSE_PROJECT_NAME:-registry}
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - .:/registry
+    working_dir: /registry
+    # Install bash/curl/jq (needed by scripts), copy crontab, start crond
+    command: >
+      sh -c "
+      apk add --no-cache bash curl jq &&
+      cp config/crontab /etc/crontabs/root &&
+      echo 'Cron started. Schedule:' &&
+      cat /etc/crontabs/root &&
+      crond -f -l 2
+      "
+    networks:
+      - registry-net

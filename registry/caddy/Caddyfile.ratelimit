@@ -1,0 +1,33 @@
+# Caddy with rate limiting (requires docker-compose.ratelimit.yml overlay)
+# Limits are per remote IP.
+(rate_limits) {
+    rate_limit {
+        # Registry write operations (push): 30 requests/minute
+        zone registry_writes {
+            match {
+                method PUT POST PATCH
+                path /v2/*
+            }
+            key    {remote_host}
+            events 30
+            window 1m
+        }
+        # All requests: 300 requests/minute
+        zone registry_all {
+            key    {remote_host}
+            events 300
+            window 1m
+        }
+    }
+}
+
+{$REGISTRY_DOMAIN:localhost} {
+    import /etc/caddy/auth/caddy-users.caddy
+    import rate_limits
+
+    reverse_proxy registry-ui:{$REGISTRY_UI_PORT:80} {
+        transport http {
+            read_timeout 900s
+        }
+    }
+}

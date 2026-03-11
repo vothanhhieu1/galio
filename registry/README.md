@@ -114,17 +114,49 @@ Choose a UI by using the appropriate compose file:
 
 **Building your own UI?** See [Custom UI](../docs/registry/custom-ui.md) for the Registry API reference, then mount your own `docker-compose.override.yml` with a custom `registry-ui` service.
 
+## Operations
+
+| Task | Command |
+|------|---------|
+| Start | `make up` |
+| Stop | `make down` |
+| Logs | `make logs` |
+| Generate auth | `make auth` |
+| Garbage collect | `make gc` / `make gc-dry` |
+| Retention | `make retention REPO=myapp KEEP=10` |
+| Backup volumes | `make backup` |
+| Trust local CA | `make local-ca` |
+
+## Overlays
+
+| Overlay | Usage |
+|---------|-------|
+| No UI | `make no-ui` |
+| Monitoring (Prometheus + Grafana) | `make monitoring-up` |
+| Scheduled GC + backup (cron) | `make cron-up` |
+| MinIO web console | `make minio-console-up` |
+| Rate limiting (custom Caddy build) | `docker compose -f docker-compose.yml -f docker-compose.ratelimit.yml up -d --build` |
+
 ## Files
 
 | Path | Purpose |
 |------|---------|
 | `docker-compose.yml` | Registry + MinIO + Joxit UI + Caddy |
-| `docker-compose.ui.none.yml` | Override: no UI, Caddy proxies directly to registry |
+| `docker-compose.ui.none.yml` | Override: no UI |
+| `docker-compose.monitoring.yml` | Override: Prometheus + Grafana |
+| `docker-compose.cron.yml` | Override: scheduled GC + backup |
+| `docker-compose.minio-console.yml` | Override: MinIO web console |
+| `docker-compose.ratelimit.yml` | Override: Caddy with rate limiting |
 | `caddy/Caddyfile` | Caddy reverse proxy, Let's Encrypt, basic auth |
+| `caddy/Dockerfile` | Custom Caddy build (rate limit plugin) |
+| `config/crontab` | Cron schedule (edit before running cron overlay) |
+| `config/prometheus.yml` | Prometheus scrape config |
 | `scripts/generate-auth.sh` | Create Caddy basicauth config |
+| `scripts/backup.sh` | Backup minio_data + caddy_data volumes |
+| `scripts/setup-local-ca.sh` | Install Caddy internal CA for localhost dev |
 | `config/auth/` | Caddy auth config (gitignored, created by script) |
 | `../docs/registry/` | Full documentation (VitePress) |
-| `.env` | Domain and optional S3 config (copy from .env.example) |
+| `.env` | Domain and credentials (copy from .env.example) |
 
 ## Registry v3 Notes
 

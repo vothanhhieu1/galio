@@ -1,0 +1,25 @@
+# Registry maintenance schedule (UTC)
+# This file is mounted into the registry-cron container.
+# Edit schedules and repo names to match your setup, then restart cron:
+#   make cron-down && make cron-up
+
+# ── Retention ────────────────────────────────────────────────────────────────
+# Keep last 10 tags for each repo; never delete 'latest'.
+# Runs every Sunday at 02:00 UTC.
+# Add one line per repo you want to apply retention to.
+#
+# Simple mode:    <repo> <keep_count> [exclude_tags]
+# Pattern mode:   <repo> <prod_keep> <nonprod_keep> <prod_pattern> <nonprod_pattern> [exclude_tags]
+#
+# 0 2 * * 0 cd /registry && bash scripts/retention-policy.sh myapp 10 latest >> /proc/1/fd/1 2>&1
+# 0 2 * * 0 cd /registry && bash scripts/retention-policy.sh myapp 3 1 "v*" "dev-*,pr-*" latest >> /proc/1/fd/1 2>&1
+
+# ── Garbage Collection ────────────────────────────────────────────────────────
+# Reclaims storage after retention deletes tags.
+# Runs every Sunday at 03:00 UTC (1 hour after retention).
+0 3 * * 0 cd /registry && bash scripts/garbage-collect.sh >> /proc/1/fd/1 2>&1
+
+# ── Backup ────────────────────────────────────────────────────────────────────
+# Backs up minio_data and caddy_data volumes.
+# Runs every Sunday at 01:00 UTC (before retention + GC).
+0 1 * * 0 cd /registry && bash scripts/backup.sh >> /proc/1/fd/1 2>&1

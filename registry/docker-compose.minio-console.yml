@@ -1,0 +1,21 @@
+# MinIO console overlay: exposes MinIO web UI at MINIO_CONSOLE_DOMAIN
+# Usage: docker compose -f docker-compose.yml -f docker-compose.minio-console.yml up -d
+# Or:    make minio-console-up
+#
+# Set MINIO_CONSOLE_DOMAIN in .env (e.g. minio.registry.example.com)
+# DNS must point to the same host. Caddy obtains a cert automatically.
+services:
+  minio:
+    # Enable MinIO console on port 9001
+    command: server /data --console-address ":9001"
+
+  caddy:
+    environment:
+      REGISTRY_DOMAIN: ${REGISTRY_DOMAIN:-localhost}
+      REGISTRY_UI_PORT: "80"
+      MINIO_CONSOLE_DOMAIN: ${MINIO_CONSOLE_DOMAIN:-minio.localhost}
+    volumes:
+      - ./caddy/Caddyfile.with-minio:/etc/caddy/Caddyfile:ro
+      - ./config/auth:/etc/caddy/auth:ro
+      - caddy_data:/data
+      - caddy_config:/config

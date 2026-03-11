@@ -12,3 +12,22 @@ storage:
     forcepathstyle: true
   delete:
     enabled: true
+
+# Optional: push/pull event notifications (uncomment and configure to enable)
+# notifications:
+#   events:
+#     includereferences: true
+#   endpoints:
+#     - name: webhook
+#       disabled: false
+#       url: https://your-webhook-url/registry-events
+#       headers:
+#         Authorization: [Bearer your-webhook-token]
+#       timeout: 500ms
+#       threshold: 5
+#       backoff: 1s
+#       ignore:
+#         mediatypes:
+#           - application/octet-stream
+#         actions:
+#           - pull

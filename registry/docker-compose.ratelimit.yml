@@ -1,0 +1,17 @@
+# Rate limiting overlay: builds a custom Caddy with the caddy-ratelimit plugin.
+# Usage: docker compose -f docker-compose.yml -f docker-compose.ratelimit.yml up -d --build
+#
+# Limits per remote IP:
+#   - Registry API writes (push): 30 requests/min
+#   - All requests:               300 requests/min
+services:
+  caddy:
+    image: ""
+    build:
+      context: ./caddy
+      dockerfile: Dockerfile
+    volumes:
+      - ./caddy/Caddyfile.ratelimit:/etc/caddy/Caddyfile:ro
+      - ./config/auth:/etc/caddy/auth:ro
+      - caddy_data:/data
+      - caddy_config:/config
