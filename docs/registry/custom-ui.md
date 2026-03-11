@@ -1,138 +1,164 @@
-# Building a Custom Registry UI
+---
+title: Custom UI
+description: Build your own registry UI using the OCI Distribution API v2.
+---
 
-Use the registry without Joxit/Quiq and build your own UI. The registry exposes the OCI Distribution API (v2).
+# Custom UI
 
-## Run Registry Without Pre-built UI
+Build your own frontend against the Registry's OCI Distribution API v2.
+
+## Start Registry Without Built-in UI
 
 ```bash
-cd registry
 docker compose -f docker-compose.yml -f docker-compose.ui.none.yml up -d
+# or: make no-ui
 ```
 
-- **URL**: `https://registry.example.com` (or `https://localhost` for dev)
-- **Auth**: Basic auth (same credentials from `generate-auth.sh`)
-
-## Registry API v2 Reference
-
-Base path: `/v2`
-
-### List repositories (catalog)
-
-```
-GET /v2/_catalog
-```
-
-**Response:**
-```json
-{
-  "repositories": ["myapp", "nginx"]
-}
-```
-
-**Query params:**
-- `n` – limit (default 100, max 1000)
-- `last` – pagination, last repo name from previous response
-
----
-
-### List tags for a repository
-
-```
-GET /v2/<name>/tags/list
-```
-
-**Example:** `GET /v2/myapp/tags/list`
-
-**Response:**
-```json
-{
-  "name": "myapp",
-  "tags": ["latest", "v1.0"]
-}
-```
-
-**Query params:**
-- `n` – limit
-- `last` – pagination
-
----
-
-### Get manifest
-
-```
-GET /v2/<name>/manifests/<reference>
-```
-
-**Headers:**
-- `Accept: application/vnd.docker.distribution.manifest.v2+json`
-- `Accept: application/vnd.oci.image.manifest.v1+json`
-
-**Reference:** tag name or digest (e.g. `sha256:abc123...`)
-
----
-
-### Delete manifest (requires `REGISTRY_STORAGE_DELETE_ENABLED=true`)
-
-```
-DELETE /v2/<name>/manifests/<digest>
-```
-
-**Headers:**
-- `Accept: application/vnd.docker.distribution.manifest.v2+json` (to get digest from GET)
-
----
-
-### Check API version
-
-```
-GET /v2/
-```
-
-**Response:** `200 OK` (empty body)
-
----
+The registry is then accessible directly at `https://registry.example.com`.
 
 ## Authentication
 
-All requests require Basic auth:
+All API requests require HTTP Basic auth:
 
 ```
 Authorization: Basic <base64(username:password)>
 ```
 
-Or use `docker login registry.example.com` and reuse the stored credentials.
+```bash
+# Generate the header value
+echo -n "user:password" | base64
+```
+
+## API Reference
+
+Base URL: `https://registry.example.com/v2`
+
+### Check API version
+
+```http
+GET /v2/
+```
+
+Returns `200 OK` when the registry is reachable and authenticated.
 
 ---
 
-## CORS
+### List repositories
 
-If your UI runs on a different origin (e.g. `https://ui.example.com`), configure CORS on the registry. Add to registry environment in `docker-compose.yml`:
+```http
+GET /v2/_catalog?n=100&last=<last-repo>
+```
 
-```yaml
-REGISTRY_HTTP_HEADERS_Access-Control-Allow-Origin: '["https://ui.example.com"]'
-REGISTRY_HTTP_HEADERS_Access-Control-Allow-Methods: '["GET","POST","PUT","DELETE","OPTIONS"]'
-REGISTRY_HTTP_HEADERS_Access-Control-Allow-Headers: '["Authorization","Content-Type"]'
-REGISTRY_HTTP_HEADERS_Access-Control-Allow-Credentials: '["true"]'
+```json
+{ "repositories": ["myapp", "nginx", "frontend"] }
+```
+
+| Parameter | Description |
+|-----------|-------------|
+| `n` | Page size (default 100, max 1000) |
+| `last` | Pagination cursor — last repo name from previous response |
+
+---
+
+### List tags
+
+```http
+GET /v2/<name>/tags/list?n=100&last=<last-tag>
+```
+
+```json
+{ "name": "myapp", "tags": ["latest", "v1.0.0", "v1.1.0"] }
 ```
 
 ---
 
-## Example: Fetch catalog (JavaScript)
+### Get manifest
 
-```javascript
-const response = await fetch('https://registry.example.com/v2/_catalog', {
-  credentials: 'include',  // send cookies/auth
-  headers: {
-    'Authorization': 'Basic ' + btoa('user:password')
-  }
-});
-const { repositories } = await response.json();
+```http
+GET /v2/<name>/manifests/<reference>
 ```
+
+`<reference>` is a tag name or a digest (`sha256:abc123...`).
+
+**Required headers:**
+
+```http
+Accept: application/vnd.docker.distribution.manifest.v2+json
+Accept: application/vnd.oci.image.manifest.v1+json
+```
+
+The response includes a `Docker-Content-Digest` header with the manifest digest.
 
 ---
 
-## Example: Fetch tags (curl)
+### Delete image
+
+```http
+DELETE /v2/<name>/manifests/<digest>
+```
+
+::: warning Digest, not tag
+You must delete by digest, not by tag name. First fetch the manifest to get the digest from the response header, then delete by digest.
+:::
 
 ```bash
-curl -u user:password https://registry.example.com/v2/myapp/tags/list
+# 1. Get digest
+DIGEST=$(curl -sI \
+  -H "Accept: application/vnd.docker.distribution.manifest.v2+json" \
+  -u user:pass \
+  https://registry.example.com/v2/myapp/manifests/latest \
+  | grep -i Docker-Content-Digest | awk '{print $2}' | tr -d '\r')
+
+# 2. Delete
+curl -X DELETE -u user:pass \
+  "https://registry.example.com/v2/myapp/manifests/$DIGEST"
 ```
+
+---
+
+## CORS Configuration
+
+If your UI runs on a different origin, configure CORS in `docker-compose.yml`:
+
+```yaml
+environment:
+  REGISTRY_HTTP_HEADERS_Access-Control-Allow-Origin: '["https://ui.example.com"]'
+  REGISTRY_HTTP_HEADERS_Access-Control-Allow-Methods: '["GET","POST","PUT","DELETE","OPTIONS"]'
+  REGISTRY_HTTP_HEADERS_Access-Control-Allow-Headers: '["Authorization","Content-Type"]'
+  REGISTRY_HTTP_HEADERS_Access-Control-Allow-Credentials: '["true"]'
+```
+
+## JavaScript Example
+
+```javascript
+const REGISTRY = 'https://registry.example.com'
+const AUTH = 'Basic ' + btoa('user:password')
+
+// List repositories
+const res = await fetch(`${REGISTRY}/v2/_catalog`, {
+  headers: { Authorization: AUTH }
+})
+const { repositories } = await res.json()
+
+// List tags for a repo
+const tags = await fetch(`${REGISTRY}/v2/myapp/tags/list`, {
+  headers: { Authorization: AUTH }
+}).then(r => r.json())
+```
+
+## Connecting Your UI to the Registry
+
+Mount your UI as a Docker service and configure it to proxy `/v2/` requests to `http://registry:5000`:
+
+```yaml
+# docker-compose.override.yml
+services:
+  registry-ui:
+    image: your-custom-ui:latest
+    environment:
+      REGISTRY_URL: http://registry:5000
+    networks:
+      - registry-net
+```
+
+Caddy will serve your UI at `https://registry.example.com` and proxy Docker API calls through the Joxit nginx (or directly to the registry in no-UI mode).

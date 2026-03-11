@@ -1,114 +1,74 @@
-# Garbage Collection & Retention Rules
+---
+title: Garbage Collection
+description: How to run garbage collection to reclaim storage from deleted image tags.
+---
 
-Based on the [official Docker Registry garbage collection docs](https://docs.docker.com/registry/garbage-collection/).
+# Garbage Collection
 
-## About Garbage Collection
+Garbage collection (GC) removes orphaned blobs from MinIO storage after tags have been deleted via the Registry API.
 
-Garbage collection is the process of removing **blobs** from storage when they are no longer referenced by a manifest. Blobs include both layers and manifests.
+## How It Works
 
-- **Content-addressable storage**: Layers are stored once and referred to by manifests. As long as a layer is referenced by one manifest, it cannot be garbage collected.
-- **Delete via API first**: Manifests and layers must be [deleted via the Registry API](https://docs.docker.com/registry/spec/api/#deleting-an-image) before they become eligible for GC. Deleting a tag removes the manifest reference; GC then removes orphaned blobs.
-- **Two phases**: (1) **Mark** – scan manifests, build set of blobs to keep; (2) **Sweep** – delete blobs not in the mark set.
-- **Stop-the-world**: The registry must be in **read-only mode or stopped** during GC. Uploads during GC can corrupt images.
+The registry uses **content-addressable storage** — image layers are stored once and referenced by manifests. When you delete a tag, the manifest reference is removed but the underlying blobs remain until GC sweeps them.
 
-## Run Garbage Collection
+GC runs in two phases:
 
-### Manual
+1. **Mark** — scans all manifests and builds the set of blobs to keep
+2. **Sweep** — deletes every blob not in the mark set
 
-```bash
-cd registry
-./scripts/garbage-collect.sh
-```
+::: warning Registry must be stopped during GC
+Concurrent writes during GC can corrupt images. The `garbage-collect.sh` script stops the registry automatically before running and restarts it after (or on failure via trap).
+:::
 
-### Dry run (preview only)
+## Running GC
+
+**Preview (dry-run)** — shows what would be deleted without making changes. The registry stays running.
 
 ```bash
 ./scripts/garbage-collect.sh --dry-run
+# or: make gc-dry
 ```
 
-Prints mark/sweep progress without deleting. Use to see "blobs eligible for deletion".
+**Run GC** — stops registry, reclaims storage, restarts registry.
 
-### What the script does
+```bash
+./scripts/garbage-collect.sh
+# or: make gc
+```
 
-1. Stops the registry (required per [official docs](https://docs.docker.com/registry/garbage-collection/))
-2. Runs `registry garbage-collect [--dry-run] --delete-untagged /path/to/config.yml`
-3. Restarts the registry
+::: tip Delete tags first
+GC only removes blobs with no manifest references. Always run [retention](/registry/retention-rules) before GC to delete unwanted tags first.
+:::
 
-`--delete-untagged` (v2.7.0+) removes manifests that have no tags.
+## Automated Schedule
 
----
+Use the cron overlay for hands-free maintenance. The default schedule in `config/crontab`:
 
-## Schedule (Cron)
+| Time (UTC) | Job |
+|------------|-----|
+| Sunday 01:00 | Backup volumes |
+| Sunday 02:00 | Tag retention (edit to add repos) |
+| Sunday 03:00 | Garbage collection |
 
-Run GC weekly (e.g. Sunday 3 AM):
+Enable the schedule:
+
+```bash
+make cron-up
+```
+
+Or add to host crontab manually:
 
 ```bash
 # crontab -e
 0 3 * * 0 cd /path/to/infra/registry && ./scripts/garbage-collect.sh >> /var/log/registry-gc.log 2>&1
 ```
 
----
+## Storage Comparison: Registry v3 vs Harbor
 
-## Retention Rules (Tag cleanup)
-
-The registry has no built-in retention. To implement rules like "keep only last 10 tags" or "delete tags older than 90 days":
-
-### Option 1: Manual via API
-
-Delete old tags via Registry API, then run GC:
-
-```bash
-# List tags: GET /v2/<name>/tags/list
-# Delete manifest: DELETE /v2/<name>/manifests/<digest>
-# Then: ./scripts/garbage-collect.sh
-```
-
-### Option 2: Retention script
-
-```bash
-# Keep last 10 tags for 'myapp', never delete 'latest' or 'main'
-./scripts/retention-policy.sh myapp 10 "latest,main"
-
-# Then run GC to reclaim space
-./scripts/garbage-collect.sh
-```
-
-Set `REGISTRY_USER` and `REGISTRY_PASS` in `.env` (same as generate-auth.sh credentials).
-
-See [Retention Rules](/registry/retention-rules) for full rules documentation.
-
-### Option 3: Harbor
-
-For built-in tag retention policies, use [Harbor](https://goharbor.io/) instead of Registry v3.
-
----
-
-## Rules reference
-
-| Rule type | Registry v3 | Harbor |
-|-----------|-------------|--------|
-| Delete orphaned blobs | ✅ `garbage-collect.sh` | ✅ Built-in |
-| Keep last N tags | ❌ Custom script | ✅ Tag retention |
-| Delete tags older than N days | ❌ Custom script | ✅ Tag retention |
-| Exclude tags (e.g. `latest`) | ❌ Custom script | ✅ Tag retention |
-
----
-
-## Config Format
-
-Per the [official docs](https://docs.docker.com/registry/garbage-collection/), the config must specify storage. For filesystem:
-
-```yaml
-version: 0.1
-storage:
-  filesystem:
-    rootdirectory: /registry/data
-```
-
-This setup uses S3 (MinIO); see `config/registry-config.yml.template` for the S3 equivalent.
-
-## Important
-
-- **Stop registry**: GC must run while the registry is stopped or read-only to avoid corruption ([official docs](https://docs.docker.com/registry/garbage-collection/))
-- **Delete tags first**: GC only removes blobs after manifests are deleted via API
-- **S3/MinIO**: GC works with S3 storage (MinIO)
+| Feature | Registry v3 + scripts | Harbor |
+|---------|----------------------|--------|
+| Orphaned blob removal | ✅ `garbage-collect.sh` | ✅ Built-in |
+| Keep last N tags | ✅ `retention-policy.sh` | ✅ Built-in |
+| Date-based deletion | ❌ Custom logic needed | ✅ Built-in |
+| Excluded tags | ✅ `--exclude` param | ✅ Built-in |
+| Web UI for retention | ❌ | ✅ |

@@ -1,141 +1,131 @@
-# Docker Registry (Phase 3)
+---
+title: Registry Overview
+description: Private Docker image registry with HTTPS, basic auth, web UI, and MinIO S3 storage.
+---
 
-Private Docker image registry with **HTTPS (Let's Encrypt)**, **basic auth**, **web UI**, optional **S3 storage**, and **CI/CD** integration. Caddy reverse proxy in front. Uses **Registry v3** (distribution/distribution v3.0.0) and **MinIO** for storage.
+# Docker Registry
+
+A self-hosted private Docker image registry with automatic HTTPS, basic authentication, a web UI, and S3-compatible storage via MinIO.
+
+## Stack
+
+| Component | Role |
+|-----------|------|
+| [Registry v3](https://github.com/distribution/distribution) | OCI-compliant image storage |
+| [MinIO](https://min.io) | S3-compatible blob storage backend |
+| [Caddy](https://caddyserver.com) | Reverse proxy, automatic TLS (Let's Encrypt) |
+| [Joxit UI](https://github.com/Joxit/docker-registry-ui) | Web interface for browsing and managing images |
 
 ## Prerequisites
 
 - Docker and Docker Compose
-- **Domain name** with DNS pointing to your registry host
-- Ports **80** and **443** open and reachable (Let's Encrypt needs port 80 for ACME challenge)
-- `htpasswd` (from `apache2-utils` on Ubuntu) or Docker (for auth generation)
-- Bash (use WSL or Git Bash on Windows for the setup scripts)
+- A **domain name** with DNS pointing to this host
+- Ports **80** and **443** open and reachable
+- `bash` (WSL or Git Bash on Windows)
 
-## Setup (First Time)
+## Quick Start
 
-### 1. Configure your domain
+### 1. Configure
 
 ```bash
 cd registry
 cp .env.example .env
-# Edit .env and set your domain, e.g.:
-# REGISTRY_DOMAIN=registry.example.com
 ```
 
-Ensure DNS for your domain points to the host running the registry.
+Edit `.env` and set the required values:
 
-### 2. Generate auth credentials
+```bash
+REGISTRY_DOMAIN=registry.example.com
+MINIO_ROOT_USER=your-minio-user
+MINIO_ROOT_PASSWORD=your-strong-password
+REGISTRY_USER=your-registry-username
+REGISTRY_PASS=your-registry-password
+```
+
+### 2. Generate auth
 
 ```bash
 chmod +x scripts/*.sh
 ./scripts/generate-auth.sh
-# Enter username and password when prompted
-# Use -f to overwrite: ./scripts/generate-auth.sh -f
 ```
 
-### 3. Start the registry
+### 3. Start
 
 ```bash
 docker compose up -d
+# or: make up
 ```
 
-Caddy will automatically obtain a Let's Encrypt certificate on the first request. Certificates are stored in the `caddy_data` volume and renewed automatically.
+Caddy automatically obtains a Let's Encrypt certificate on the first request.
 
-### 4. Access the Web UI
-
-Open `https://registry.example.com` in your browser. Use the same credentials as `docker login`. The UI lets you browse images, view tags, and delete images.
-
-## Configure Docker Client
-
-Let's Encrypt certificates are trusted by default. **No** `insecure-registries` configuration needed.
-
-## Push Images
+### 4. Verify
 
 ```bash
-# Login (use credentials from generate-auth.sh)
+curl -u USER:PASS https://registry.example.com/v2/
+# → 200 OK
+```
+
+Open `https://registry.example.com` in your browser to access the web UI.
+
+## Push & Pull
+
+```bash
+# Login
 docker login registry.example.com
 
-# Tag and push
+# Push
 docker tag myapp:latest registry.example.com/myapp:latest
 docker push registry.example.com/myapp:latest
-```
 
-## Pull Images
-
-```bash
-docker login registry.example.com
+# Pull
 docker pull registry.example.com/myapp:latest
 ```
 
-## Verify
+## Local Development
+
+::: info No domain? Use localhost
+Set `REGISTRY_DOMAIN=localhost` in `.env`. Caddy will use its internal CA.
+Install it with `make local-ca` so Docker and your browser trust the cert.
+:::
+
+## Available Overlays
+
+| Overlay | Command | Purpose |
+|---------|---------|---------|
+| No UI | `make no-ui` | Caddy proxies directly to registry |
+| Monitoring | `make monitoring-up` | Prometheus + Grafana |
+| Cron | `make cron-up` | Scheduled GC + backups |
+| MinIO Console | `make minio-console-up` | MinIO web UI |
+| Rate Limiting | see `docker-compose.ratelimit.yml` | Per-IP request limits |
+
+## Common Commands
 
 ```bash
-curl -u USER:PASS https://registry.example.com/v2/_catalog
-curl -u USER:PASS https://registry.example.com/v2/myapp/tags/list
+make up          # Start all services
+make down        # Stop all services
+make logs        # Follow logs
+make status      # Show service health
+make auth        # Regenerate auth credentials
+make gc          # Run garbage collection
+make gc-dry      # Preview garbage collection
+make backup      # Backup volumes
 ```
 
-## Stop
+## Data Persistence
 
-```bash
-docker compose down
-```
+| Volume | Contents |
+|--------|----------|
+| `minio_data` | All image layers and manifests |
+| `caddy_data` | TLS certificates (Let's Encrypt) |
+| `caddy_config` | Caddy runtime configuration |
 
-Data persists in MinIO (`minio_data` volume). Let's Encrypt certificates persist in `caddy_data`.
-
-## MinIO Storage
-
-Registry uses **MinIO** (S3-compatible) for image storage by default.
-
-- **MinIO ports**: Not exposed (internal only – accessible by registry and minio-init)
-- Set `MINIO_ROOT_USER` and `MINIO_ROOT_PASSWORD` in `.env` for production
-
-## Garbage Collection & Retention
-
-- **GC**: `./scripts/garbage-collect.sh` (use `--dry-run` to preview)
-- **Retention**: `./scripts/retention-policy.sh <repo> <keep_count> [exclude_tags]`
-- [Garbage Collection](/registry/garbage-collection) – GC details
-- [Retention Rules](/registry/retention-rules) – retention rules reference
-
-## Production
-
-See [Production Checklist](/registry/production) for security, backups, monitoring, and HA checklist.
-
-## CI/CD Integration
-
-See [CI/CD Integration](/registry/ci-cd) for examples with GitHub Actions, GitLab CI, and Jenkins.
-
-## Registry UI Options
-
-Choose a UI by using the appropriate compose file:
-
-| UI | Command | Description |
-|----|---------|-------------|
-| **Joxit** (default) | `docker compose up -d` | Full-featured: browse, delete, search, tag history |
-| **Quiq** | `docker compose -f docker-compose.yml -f docker-compose.ui.quiq.yml up -d` | Lightweight, event listener, tag purging |
-| **None** | `docker compose -f docker-compose.yml -f docker-compose.ui.none.yml up -d` | No UI, Caddy proxies directly to registry (for custom UI) |
-
-**Building your own UI?** See [Custom UI](/registry/custom-ui) for API reference and setup.
-
-## Files
-
-| Path | Purpose |
-|------|---------|
-| `docker-compose.yml` | Registry + MinIO + Joxit UI + Caddy |
-| `docker-compose.ui.quiq.yml` | Override: use Quiq UI instead |
-| `docker-compose.ui.none.yml` | Override: no UI |
-| `caddy/Caddyfile` | Caddy reverse proxy, Let's Encrypt, basic auth |
-| `scripts/generate-auth.sh` | Create Caddy basicauth config |
-| `config/auth/` | Caddy auth config (gitignored, created by script) |
-| `docs/CI_CD.md` | CI/CD integration examples |
-| `.env` | Domain and optional S3 config (copy from .env.example) |
+::: warning Backup before upgrades
+Always run `make backup` before upgrading any component.
+See the [Upgrade Guide](/registry/upgrade) for step-by-step instructions.
+:::
 
 ## Registry v3 Notes
 
-- **Released**: April 2025 (distribution/distribution v3.0.0)
-- **API**: OCI Distribution Spec, `/v2` API unchanged – existing clients work
-- **Config path**: `/etc/distribution/config.yml` (v2 used `/etc/docker/registry/config.yml`)
-- **Removed**: OSS and Swift storage drivers
-- **Joxit UI**: Supports both v2 and v3 registries
-
-## Local Development (Without Domain)
-
-For testing without a public domain, set `REGISTRY_DOMAIN=localhost` in `.env`. Caddy will use its internal CA. Add `localhost` to Docker's `insecure-registries` to push/pull.
+- **API**: OCI Distribution Spec — `/v2` endpoint, existing clients work unchanged
+- **Config path**: `/etc/distribution/config.yml` (changed from v2's `/etc/docker/registry/config.yml`)
+- **Removed drivers**: OSS and Swift storage are not available in v3

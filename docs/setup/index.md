@@ -1,94 +1,87 @@
+---
+title: Remote Host Setup
+description: Automated setup script for zsh, Docker, and Vim on Ubuntu/Debian or WSL.
+---
+
 # Remote Host Setup
 
-This folder contains scripts and configuration to set up a development environment on a **remote** Linux host (Ubuntu/Debian or WSL).
+An automated setup script for a Linux development environment on Ubuntu, Debian, or WSL.
+
+## What Gets Installed
+
+| Component | Details |
+|-----------|---------|
+| **zsh** | Z shell with [Oh My Zsh](https://ohmyz.sh) |
+| **Oh My Zsh plugins** | `git`, `zsh-autosuggestions`, `zsh-syntax-highlighting`, `docker`, `docker-compose` |
+| **Vim** | Configured with `.vimrc`, [vim-plug](https://github.com/junegunn/vim-plug), and plugins |
+| **Vim plugins** | fzf, NERDTree, vim-prettier, vim-airline, TypeScript/JSX support |
+| **fzf** | Fuzzy finder — `Ctrl+p` in Vim, `Ctrl+r` in shell |
+| **Docker** | Docker Engine + Compose plugin |
 
 ## Prerequisites
 
-- **Remote host**: Ubuntu or Debian-based Linux (or WSL)
-- **SSH access**: You must be able to SSH into the remote host
-- **Sudo access**: Required on the remote host for package installation
+- Ubuntu or Debian-based Linux (or WSL2)
+- SSH access to the remote host
+- `sudo` privileges on the remote host
 
 ## Quick Start
 
-### Option 1: Clone repo on remote host
+### Option 1 — Clone and run on the remote host
 
 ```bash
-# SSH into the remote host
 ssh user@remote-host
-
-# Clone the repo (or pull if already cloned)
 git clone <repo-url> infra && cd infra/setup
-
 chmod +x setup.sh
 ./setup.sh
 ```
 
-### Option 2: Copy setup files to remote host
+### Option 2 — Copy and run
 
 ```bash
-# From your local machine, copy the setup folder to the remote host
-scp -r setup user@remote-host:~/
-
-# SSH in and run
-ssh user@remote-host
-cd ~/setup
-chmod +x setup.sh
-./setup.sh
-```
-
-### Option 3: Run remotely in one command
-
-```bash
-# From your local machine (ensure setup folder is on remote first)
+# From your local machine
 scp -r setup user@remote-host:~/
 ssh user@remote-host 'cd ~/setup && chmod +x setup.sh && ./setup.sh'
 ```
 
-## What Gets Installed
+### Option 3 — One-liner
 
-| Component | Description |
-|-----------|-------------|
-| **zsh** | Z shell with Oh My Zsh framework |
-| **Oh My Zsh plugins** | git, zsh-autosuggestions, zsh-syntax-highlighting, docker, docker-compose |
-| **vim** | Vim editor with `.vimrc` configuration |
-| **vim-plug** | Plugin manager for Vim |
-| **fzf** | Fuzzy finder (used by fzf.vim) |
-| **Docker** | Docker Engine + Docker Compose |
-
-## Vim Configuration
-
-The `.vimrc` includes:
-
-- **Plugins**: fzf, NERDTree, vim-prettier, vim-airline, TypeScript/JSX support
-- **Keybindings**: `jk` → Esc, `Ctrl+p` → FZF, `Ctrl+n` → NERDTree, `F8` → Tagbar
-- **Settings**: 2-space indent, line numbers, clipboard integration
+```bash
+scp -r setup user@remote-host:~/ && \
+  ssh user@remote-host 'cd ~/setup && chmod +x setup.sh && ./setup.sh'
+```
 
 ## After Setup
 
-1. **Log out and log back in** (or run `exec zsh`) so the default shell change takes effect.
-2. **Verify installations**:
-   ```bash
-   docker --version
-   vim --version
-   zsh --version
-   ```
-3. **WSL only**: If Docker was installed without systemd, run `sudo /usr/local/bin/start-docker.sh` after each WSL restart.
-4. **Docker group**: Run `newgrp docker` or log out/in to use Docker without `sudo`.
+::: warning Log out and back in
+The shell change to `zsh` and Docker group membership both require a new login session to take effect.
+:::
 
-## Remote Host Tips
+```bash
+# Verify installations
+docker --version
+docker compose version
+zsh --version
+vim --version
+```
 
-- **SSH keys**: Use `ssh-copy-id user@remote-host` to avoid typing passwords.
-- **Firewall**: Ensure port 22 (SSH) is open. Docker may need additional ports for your services.
-- **Non-interactive**: The script runs unattended; suitable for automation or CI.
+**WSL without systemd:** Start Docker manually after each WSL restart:
 
-## WSL Notes
+```bash
+sudo /usr/local/bin/start-docker.sh
+```
 
-- If the remote host is WSL, the script detects it and adjusts Docker installation when systemd is not available.
-- In WSL without systemd, Docker daemon must be started manually after each restart.
+## Vim Keybindings
 
-## Files
+| Key | Action |
+|-----|--------|
+| `jk` | Escape (insert mode) |
+| `Ctrl+p` | Open fzf file finder |
+| `Ctrl+n` | Toggle NERDTree |
+| `F8` | Toggle Tagbar |
 
-| File | Purpose |
-|------|---------|
-| `setup.sh` | Main setup script |
-| `.vimrc` | Vim configuration (copied to `~/.vimrc`) |
+## Tips
+
+- **SSH keys:** Use `ssh-copy-id user@remote-host` to avoid typing your password on every connect.
+- **Docker without sudo:** After logging back in, verify with `docker ps`. If permission denied, run `newgrp docker`.
+- **WSL firewall:** Ensure any host firewall allows the ports your Docker services need.
+- **Non-interactive:** The script is fully unattended — suitable for use in provisioning pipelines.
