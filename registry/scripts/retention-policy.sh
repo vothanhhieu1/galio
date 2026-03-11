@@ -8,6 +8,7 @@
 set -e
 
 DRY_RUN="${DRY_RUN:-0}"
+NL=$'\n'
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REGISTRY_DIR="$(dirname "$SCRIPT_DIR")"
@@ -69,16 +70,18 @@ fetch_all_tags() {
     local url="$REGISTRY_URL/v2/$REPO/tags/list?n=1000"
     local all_tags=""
     while [ -n "$url" ]; do
-        local response
-        response=$(curl -s -D - -u "$USER:$PASS" "$url")
-        local body
-        body=$(echo "$response" | sed '1,/^\r$/d')
-        local tags
+        local headers body tags link
+        # Write headers to a temp file, body to stdout — avoids fragile header/body splitting
+        local header_file
+        header_file=$(mktemp)
+        body=$(curl -s -D "$header_file" -u "$USER:$PASS" "$url")
         tags=$(echo "$body" | jq -r '.tags[]?' 2>/dev/null || true)
-        all_tags="${all_tags:+$all_tags$'\n'}$tags"
+        if [ -n "$tags" ]; then
+            all_tags="${all_tags:+$all_tags$NL}$tags"
+        fi
         # Parse Link header for next page
-        local link
-        link=$(echo "$response" | grep -i '^Link:' | grep 'rel="next"' | sed 's/.*<\([^>]*\)>.*/\1/' || true)
+        link=$(grep -i '^Link:' "$header_file" | grep 'rel="next"' | sed 's/.*<\([^>]*\)>.*/\1/' | tr -d '\r' || true)
+        rm -f "$header_file"
         url="$link"
     done
     echo "$all_tags" | grep -v '^$' || true
@@ -122,11 +125,11 @@ if [ "$TAG_PATTERN_MODE" -eq 1 ]; then
             continue
         fi
         if matches_pattern "$tag" "$PROD_PATTERN"; then
-            prod_tags="${prod_tags:+$prod_tags$'\n'}$tag"
+            prod_tags="${prod_tags:+$prod_tags$NL}$tag"
         elif matches_pattern "$tag" "$NONPROD_PATTERN"; then
-            nonprod_tags="${nonprod_tags:+$nonprod_tags$'\n'}$tag"
+            nonprod_tags="${nonprod_tags:+$nonprod_tags$NL}$tag"
         else
-            nonprod_tags="${nonprod_tags:+$nonprod_tags$'\n'}$tag"
+            nonprod_tags="${nonprod_tags:+$nonprod_tags$NL}$tag"
         fi
     done < <(echo "$TAGS")
 
@@ -136,7 +139,7 @@ if [ "$TAG_PATTERN_MODE" -eq 1 ]; then
         keep_tags=$(echo "$prod_tags" | sort -rV | head -n "$PROD_KEEP")
     fi
     if [ -n "$nonprod_tags" ]; then
-        keep_tags="${keep_tags:+$keep_tags$'\n'}$(echo "$nonprod_tags" | sort -rV | head -n "$NONPROD_KEEP")"
+        keep_tags="${keep_tags:+$keep_tags$NL}$(echo "$nonprod_tags" | sort -rV | head -n "$NONPROD_KEEP")"
     fi
 
     # Delete tags not in keep set (never delete excluded)

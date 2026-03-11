@@ -33,7 +33,7 @@ export default {
     socialLinks: [],
     footer: {
       message: 'Venizia Infrastructure',
-      copyright: 'Copyright © 2025',
+      copyright: 'Copyright © 2026',
     },
   },
 }

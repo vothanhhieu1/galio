@@ -26,7 +26,7 @@ services:
           memory: 256M
 
   minio-init:
-    image: minio/mc:RELEASE.2025-09-07T16-13-09Z
+    image: minio/mc:RELEASE.2025-08-13T08-35-41Z
     container_name: registry-minio-init
     depends_on:
       minio:
@@ -34,7 +34,11 @@ services:
     entrypoint: >
       /bin/sh -c "
       echo 'Waiting for MinIO...';
-      until mc alias set myminio http://minio:9000 $${MINIO_ROOT_USER:-minioadmin} $${MINIO_ROOT_PASSWORD:-minioadmin} 2>/dev/null; do sleep 2; done;
+      attempt=0;
+      until mc alias set myminio http://minio:9000 $${MINIO_ROOT_USER} $${MINIO_ROOT_PASSWORD} 2>/dev/null; do
+        sleep 2; attempt=$$((attempt + 1));
+        if [ $$attempt -ge 15 ]; then echo 'MinIO did not become ready after 30s'; exit 1; fi;
+      done;
       mc mb myminio/registry --ignore-existing;
       echo 'Bucket registry ready';
       "
@@ -130,7 +134,7 @@ services:
       registry:
         condition: service_healthy
       registry-ui:
-        condition: service_healthy
+        condition: service_started
 
 volumes:
   minio_data:

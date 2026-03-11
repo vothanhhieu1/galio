@@ -23,6 +23,9 @@ echo_error() {
 # Script directory (for .vimrc)
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
+# Resolve the real user (correct when invoked via sudo)
+CURRENT_USER="${SUDO_USER:-$USER}"
+
 # Detect if running in WSL
 IS_WSL=false
 HAS_SYSTEMD=false
@@ -66,7 +69,11 @@ sudo apt-get install -y \
 if [ ! -d "$HOME/.oh-my-zsh" ]; then
     echo_info "Installing Oh My Zsh..."
 
-    sh -c "$(curl -fsSL https://raw.githubusercontent.com/ohmyzsh/ohmyzsh/master/tools/install.sh)" "" --unattended
+    # Download install script first so it can be inspected before execution
+    OMZSH_INSTALL=$(mktemp)
+    curl -fsSL https://raw.githubusercontent.com/ohmyzsh/ohmyzsh/master/tools/install.sh -o "$OMZSH_INSTALL"
+    sh "$OMZSH_INSTALL" --unattended
+    rm -f "$OMZSH_INSTALL"
 
     echo_info "Oh My Zsh installed successfully"
 
@@ -187,38 +194,42 @@ start_docker_wsl() {
     return 0
 }
 
-if ! command -v docker &> /dev/null; then
-    if [ "$IS_WSL" = true ] && [ "$HAS_SYSTEMD" = false ]; then
-        echo_warn "WSL detected without systemd. Proceeding with manual Docker setup..."
-        sudo apt-get remove -y docker docker-engine docker.io containerd runc 2>/dev/null || true
+install_docker_engine() {
+    sudo apt-get remove -y docker docker-engine docker.io containerd runc 2>/dev/null || true
 
-        sudo install -m 0755 -d /etc/apt/keyrings
-        curl -fsSL https://download.docker.com/linux/ubuntu/gpg | sudo gpg --dearmor -o /etc/apt/keyrings/docker.gpg
-        sudo chmod a+r /etc/apt/keyrings/docker.gpg
+    sudo install -m 0755 -d /etc/apt/keyrings
+    curl -fsSL https://download.docker.com/linux/ubuntu/gpg | sudo gpg --dearmor -o /etc/apt/keyrings/docker.gpg || { echo_error "Failed to download Docker GPG key"; exit 1; }
+    sudo chmod a+r /etc/apt/keyrings/docker.gpg
 
-        echo \
-          "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.gpg] https://download.docker.com/linux/ubuntu \
-          $(. /etc/os-release && echo "$VERSION_CODENAME") stable" | \
-          sudo tee /etc/apt/sources.list.d/docker.list > /dev/null
+    echo \
+      "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.gpg] https://download.docker.com/linux/ubuntu \
+      $(. /etc/os-release && echo "$VERSION_CODENAME") stable" | \
+      sudo tee /etc/apt/sources.list.d/docker.list > /dev/null
 
-        sudo apt-get update
-        sudo apt-get install -y docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
+    sudo apt-get update
+    sudo apt-get install -y docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
 
-        if ! getent group docker > /dev/null 2>&1; then
-            sudo groupadd docker
-        fi
-        sudo usermod -aG docker $USER
+    if ! getent group docker > /dev/null 2>&1; then
+        sudo groupadd docker
+    fi
+    sudo usermod -aG docker "$CURRENT_USER"
 
-        sudo mkdir -p /etc/docker
-        if [ ! -f /etc/docker/daemon.json ]; then
-            sudo tee /etc/docker/daemon.json > /dev/null <<EOF
+    sudo mkdir -p /etc/docker
+    if [ ! -f /etc/docker/daemon.json ]; then
+        sudo tee /etc/docker/daemon.json > /dev/null <<EOF
 {
   "log-driver": "json-file",
   "log-opts": { "max-size": "10m", "max-file": "3" },
   "storage-driver": "overlay2"
 }
 EOF
-        fi
+    fi
+}
+
+if ! command -v docker &> /dev/null; then
+    if [ "$IS_WSL" = true ] && [ "$HAS_SYSTEMD" = false ]; then
+        echo_warn "WSL detected without systemd. Proceeding with manual Docker setup..."
+        install_docker_engine
 
         sudo tee /usr/local/bin/start-docker.sh > /dev/null <<'DOCKERSCRIPT'
 #!/bin/bash
@@ -244,36 +255,7 @@ DOCKERSCRIPT
 
         echo_warn "Docker in WSL: Run 'sudo /usr/local/bin/start-docker.sh' after each WSL restart"
     else
-        # Normal installation with systemd
-        sudo apt-get remove -y docker docker-engine docker.io containerd runc 2>/dev/null || true
-
-        sudo install -m 0755 -d /etc/apt/keyrings
-        curl -fsSL https://download.docker.com/linux/ubuntu/gpg | sudo gpg --dearmor -o /etc/apt/keyrings/docker.gpg
-        sudo chmod a+r /etc/apt/keyrings/docker.gpg
-
-        echo \
-          "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.gpg] https://download.docker.com/linux/ubuntu \
-          $(. /etc/os-release && echo "$VERSION_CODENAME") stable" | \
-          sudo tee /etc/apt/sources.list.d/docker.list > /dev/null
-
-        sudo apt-get update
-        sudo apt-get install -y docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
-
-        if ! getent group docker > /dev/null 2>&1; then
-            sudo groupadd docker
-        fi
-        sudo usermod -aG docker $USER
-
-        sudo mkdir -p /etc/docker
-        if [ ! -f /etc/docker/daemon.json ]; then
-            sudo tee /etc/docker/daemon.json > /dev/null <<EOF
-{
-  "log-driver": "json-file",
-  "log-opts": { "max-size": "10m", "max-file": "3" },
-  "storage-driver": "overlay2"
-}
-EOF
-        fi
+        install_docker_engine
 
         if [ "$HAS_SYSTEMD" = true ]; then
             sudo systemctl enable docker.service 2>/dev/null || true
@@ -281,10 +263,7 @@ EOF
             sudo systemctl start docker.service 2>/dev/null || true
             sudo systemctl start containerd.service 2>/dev/null || true
         else
-            if ! pgrep -x "dockerd" > /dev/null; then
-                sudo dockerd > /var/log/docker.log 2>&1 &
-                sleep 3
-            fi
+            start_docker_wsl
         fi
 
         if sudo docker run --rm hello-world > /dev/null 2>&1; then
@@ -297,8 +276,8 @@ else
     if ! getent group docker > /dev/null 2>&1; then
         sudo groupadd docker
     fi
-    if ! groups $USER | grep -q docker; then
-        sudo usermod -aG docker $USER
+    if ! groups "$CURRENT_USER" | grep -q docker; then
+        sudo usermod -aG docker "$CURRENT_USER"
         echo_warn "Log out and back in for Docker group changes to take effect"
     fi
     if [ "$IS_WSL" = true ] && [ "$HAS_SYSTEMD" = false ]; then
@@ -311,14 +290,17 @@ fi
 # Docker Compose standalone (optional, for compatibility)
 if ! command -v docker-compose &> /dev/null; then
     echo_info "Installing Docker Compose standalone..."
-    COMPOSE_VERSION=$(curl -s https://api.github.com/repos/docker/compose/releases/latest | grep '"tag_name":' | sed -E 's/.*"([^"]+)".*/\1/')
-    sudo curl -L "https://github.com/docker/compose/releases/download/${COMPOSE_VERSION}/docker-compose-$(uname -s)-$(uname -m)" -o /usr/local/bin/docker-compose
-    sudo chmod +x /usr/local/bin/docker-compose
+    COMPOSE_VERSION=$(curl -sf https://api.github.com/repos/docker/compose/releases/latest | grep '"tag_name":' | sed -E 's/.*"([^"]+)".*/\1/')
+    if [ -z "$COMPOSE_VERSION" ]; then
+        echo_warn "Could not resolve Docker Compose version (GitHub API may be rate-limited). Skipping standalone install."
+    else
+        sudo curl -fL "https://github.com/docker/compose/releases/download/${COMPOSE_VERSION}/docker-compose-$(uname -s)-$(uname -m)" -o /usr/local/bin/docker-compose
+        sudo chmod +x /usr/local/bin/docker-compose
+    fi
 fi
 
 # Fix ownership
 echo_info "Fixing ownership..."
-CURRENT_USER="${SUDO_USER:-$USER}"
 for dir in .config .local .vim .fzf .oh-my-zsh; do
     [ -d "$HOME/$dir" ] && sudo chown -R "$CURRENT_USER:$CURRENT_USER" "$HOME/$dir" 2>/dev/null || true
 done

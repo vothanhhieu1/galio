@@ -1,0 +1,21 @@
+# No-UI mode: Caddy proxies directly to the registry. No web UI runs.
+# Usage: docker compose -f docker-compose.yml -f docker-compose.ui.none.yml up -d
+services:
+  registry-ui:
+    # Replace Joxit with a minimal stub so Caddy's depends_on is satisfied,
+    # but no actual UI is served. Caddy uses Caddyfile.noproxy instead.
+    image: caddy:2-alpine
+    command: caddy respond --status 200 --listen :80
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://localhost:80/"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 5s
+
+  caddy:
+    volumes:
+      - ./caddy/Caddyfile.noproxy:/etc/caddy/Caddyfile:ro
+      - ./config/auth:/etc/caddy/auth:ro
+      - caddy_data:/data
+      - caddy_config:/config

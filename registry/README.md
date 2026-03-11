@@ -92,16 +92,16 @@ Registry uses **MinIO** (S3-compatible) for image storage by default.
 
 - **GC**: `./scripts/garbage-collect.sh` (use `--dry-run` to preview)
 - **Retention**: `./scripts/retention-policy.sh <repo> <keep_count> [exclude_tags]`
-- [docs/GARBAGE_COLLECTION.md](docs/GARBAGE_COLLECTION.md) – GC details
-- [docs/RETENTION_RULES.md](docs/RETENTION_RULES.md) – retention rules reference
+- [Garbage Collection](../docs/registry/garbage-collection.md) – GC details
+- [Retention Rules](../docs/registry/retention-rules.md) – retention rules reference
 
 ## Production
 
-See [docs/PRODUCTION.md](docs/PRODUCTION.md) for security, backups, monitoring, and HA checklist.
+See [Production Checklist](../docs/registry/production.md) for security, backups, monitoring, and HA checklist.
 
 ## CI/CD Integration
 
-See [docs/CI_CD.md](docs/CI_CD.md) for examples with GitHub Actions, GitLab CI, and Jenkins.
+See [CI/CD Integration](../docs/registry/ci-cd.md) for examples with GitHub Actions, GitLab CI, and Jenkins.
 
 ## Registry UI Options
 
@@ -110,22 +110,20 @@ Choose a UI by using the appropriate compose file:
 | UI | Command | Description |
 |----|---------|-------------|
 | **Joxit** (default) | `docker compose up -d` | Full-featured: browse, delete, search, tag history |
-| **Quiq** | `docker compose -f docker-compose.yml -f docker-compose.ui.quiq.yml up -d` | Lightweight, event listener, tag purging |
-| **None** | `docker compose -f docker-compose.yml -f docker-compose.ui.none.yml up -d` | No UI, Caddy proxies directly to registry (for custom UI) |
+| **None** | `docker compose -f docker-compose.yml -f docker-compose.ui.none.yml up -d` | No UI, Caddy proxies directly to the registry |
 
-**Building your own UI?** See [docs/CUSTOM_UI.md](docs/CUSTOM_UI.md) for API reference and setup.
+**Building your own UI?** See [Custom UI](../docs/registry/custom-ui.md) for the Registry API reference, then mount your own `docker-compose.override.yml` with a custom `registry-ui` service.
 
 ## Files
 
 | Path | Purpose |
 |------|---------|
 | `docker-compose.yml` | Registry + MinIO + Joxit UI + Caddy |
-| `docker-compose.ui.quiq.yml` | Override: use Quiq UI instead |
-| `docker-compose.ui.none.yml` | Override: no UI |
+| `docker-compose.ui.none.yml` | Override: no UI, Caddy proxies directly to registry |
 | `caddy/Caddyfile` | Caddy reverse proxy, Let's Encrypt, basic auth |
 | `scripts/generate-auth.sh` | Create Caddy basicauth config |
 | `config/auth/` | Caddy auth config (gitignored, created by script) |
-| `docs/CI_CD.md` | CI/CD integration examples |
+| `../docs/registry/` | Full documentation (VitePress) |
 | `.env` | Domain and optional S3 config (copy from .env.example) |
 
 ## Registry v3 Notes
