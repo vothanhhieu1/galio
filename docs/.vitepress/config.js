@@ -26,6 +26,7 @@ export default {
         ],
       },
       { text: 'Setup', link: '/setup/' },
+      { text: 'Skills', link: '/skills/' },
     ],
 
     sidebar: {
@@ -64,6 +65,20 @@ export default {
           text: 'Host Setup',
           items: [
             { text: 'Remote Host Setup', link: '/setup/' },
+          ],
+        },
+      ],
+      '/skills/': [
+        {
+          text: 'Claude Code Skills',
+          items: [
+            { text: 'Overview & Install', link: '/skills/' },
+          ],
+        },
+        {
+          text: 'Skills',
+          items: [
+            { text: '/setup-cicd', link: '/skills/#setup-cicd' },
           ],
         },
       ],

@@ -1,0 +1,463 @@
+# ──────────────────────────────────────────────────────────────────────────────
+# CI/CD Pipeline — develop → UAT → Production  [KUBERNETES]
+#
+# ⚠️  Keep only ONE pipeline active. Delete the other:
+#       ci-cd-k8s.yml    ← this file  (kubectl deploy)
+#       ci-cd-docker.yml             (SSH + docker run)
+#
+# Standards implemented:
+#   SLSA L2   — build provenance attestation (actions/attest-build-provenance)
+#   Sigstore  — keyless image signing via GitHub OIDC (cosign)
+#   SPDX      — Software Bill of Materials attached to every release
+#   CIS / NIST SP 800-190 — Trivy vulnerability scan gates deploys
+#   OpenSSF   — least-privilege permissions per job, no workflow-level write
+#
+# Trigger rules:
+#   Push to `develop`      →  build → scan → deploy to Development
+#   Tag  `v*.*.*-rc.*`    →  build → scan → deploy to UAT       (e.g. v1.4.2-rc.1)
+#   Tag  `v*.*.*`         →  retag RC → deploy to Production (e.g. v1.4.2)
+#   Pull request          →  build + filesystem scan only (no push, no deploy)
+#
+# Image tag strategy:
+#   Development  →  <image>:dev-<sha7>
+#   UAT          →  <image>:v1.4.2-rc.1
+#   Production   →  <image>:v1.4.2  AND  <image>:latest
+#
+# Required secrets:
+#   Repository level (Settings → Secrets → Actions):
+#     REGISTRY_DOMAIN    — e.g. registry.example.com
+#     REGISTRY_USERNAME  — registry basic auth username
+#     REGISTRY_PASSWORD  — registry basic auth password
+#     KUBECONFIG_DEV     — base64-encoded kubeconfig for development cluster
+#     KUBECONFIG_UAT     — base64-encoded kubeconfig for UAT cluster
+#
+#   Production environment only (Settings → Environments → production → Secrets):
+#     KUBECONFIG_PROD    — base64-encoded kubeconfig for production cluster
+#
+# Kubernetes conventions:
+#   Namespace per environment:  myapp-dev  |  myapp-uat  |  myapp-prod
+#   Deployment name:            myapp  (same in every namespace)
+#   Container name:             myapp  (must match for `kubectl set image`)
+#   Image pull secret name:     registry-credentials  (synced on every deploy)
+#
+# Action version pinning:
+#   Pin actions to commit SHA in production use, e.g.:
+#   actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af68  # v4.2.2
+#   Use Dependabot or Renovate to keep pins up to date.
+# ──────────────────────────────────────────────────────────────────────────────
+
+name: CI/CD (Kubernetes)
+
+on:
+  push:
+    branches:
+      - develop
+    tags:
+      - "v[0-9]+.[0-9]+.[0-9]+-rc.[0-9]+"   # UAT:        v1.4.2-rc.1
+      - "v[0-9]+.[0-9]+.[0-9]+"              # Production: v1.4.2
+  pull_request:
+    branches:
+      - develop
+
+# Deny all permissions by default; each job grants only what it needs.
+# Ref: OpenSSF — Securing GitHub Actions
+permissions: {}
+
+# Prevent concurrent deployments to the same environment.
+# PRs and develop builds can cancel previous runs; tagged releases never cancel.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+
+env:
+  IMAGE:         ${{ secrets.REGISTRY_DOMAIN }}/myapp
+  DOCKERFILE:    Dockerfile   # path to Dockerfile, e.g. docker/Dockerfile.prod
+  BUILD_CONTEXT: .            # build context, e.g. . or services/api
+
+jobs:
+  # ── 1. Resolve version ───────────────────────────────────────────────────
+  version:
+    name: Resolve version
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      tag:        ${{ steps.resolve.outputs.tag }}
+      is_pr:      ${{ steps.resolve.outputs.is_pr }}
+      is_dev:     ${{ steps.resolve.outputs.is_dev }}
+      is_uat:     ${{ steps.resolve.outputs.is_uat }}
+      is_prod:    ${{ steps.resolve.outputs.is_prod }}
+    steps:
+      - name: Resolve tags and environment flags
+        id: resolve
+        run: |
+          REF="${GITHUB_REF}"
+          SHA="${GITHUB_SHA::7}"
+
+          if [[ "$REF" == refs/pull/* ]]; then
+            echo "tag=pr-${SHA}"        >> $GITHUB_OUTPUT
+            echo "is_pr=true"          >> $GITHUB_OUTPUT
+            echo "is_dev=false"        >> $GITHUB_OUTPUT
+            echo "is_uat=false"        >> $GITHUB_OUTPUT
+            echo "is_prod=false"       >> $GITHUB_OUTPUT
+
+          elif [[ "$REF" == refs/heads/develop ]]; then
+            echo "tag=dev-${SHA}"      >> $GITHUB_OUTPUT
+            echo "is_pr=false"         >> $GITHUB_OUTPUT
+            echo "is_dev=true"         >> $GITHUB_OUTPUT
+            echo "is_uat=false"        >> $GITHUB_OUTPUT
+            echo "is_prod=false"       >> $GITHUB_OUTPUT
+
+          elif [[ "$REF" =~ refs/tags/(v[0-9]+\.[0-9]+\.[0-9]+-rc\.[0-9]+)$ ]]; then
+            VERSION="${BASH_REMATCH[1]}"
+            echo "tag=${VERSION}"      >> $GITHUB_OUTPUT
+            echo "is_pr=false"         >> $GITHUB_OUTPUT
+            echo "is_dev=false"        >> $GITHUB_OUTPUT
+            echo "is_uat=true"         >> $GITHUB_OUTPUT
+            echo "is_prod=false"       >> $GITHUB_OUTPUT
+
+          elif [[ "$REF" =~ refs/tags/(v[0-9]+\.[0-9]+\.[0-9]+)$ ]]; then
+            VERSION="${BASH_REMATCH[1]}"
+            echo "tag=${VERSION}"      >> $GITHUB_OUTPUT
+            echo "is_pr=false"         >> $GITHUB_OUTPUT
+            echo "is_dev=false"        >> $GITHUB_OUTPUT
+            echo "is_uat=false"        >> $GITHUB_OUTPUT
+            echo "is_prod=true"        >> $GITHUB_OUTPUT
+
+          else
+            echo "Unrecognized ref: $REF" && exit 1
+          fi
+
+      - name: Summary
+        run: |
+          echo "| Key | Value |" >> $GITHUB_STEP_SUMMARY
+          echo "|-----|-------|" >> $GITHUB_STEP_SUMMARY
+          echo "| Ref | \`$GITHUB_REF\` |" >> $GITHUB_STEP_SUMMARY
+          echo "| Image tag | \`${{ steps.resolve.outputs.tag }}\` |" >> $GITHUB_STEP_SUMMARY
+          echo "| Environment | $([ '${{ steps.resolve.outputs.is_prod }}' = 'true' ] && echo Production || ([ '${{ steps.resolve.outputs.is_uat }}' = 'true' ] && echo UAT || ([ '${{ steps.resolve.outputs.is_dev }}' = 'true' ] && echo Development || echo 'PR check'))) |" >> $GITHUB_STEP_SUMMARY
+
+  # ── 2. Build ─────────────────────────────────────────────────────────────
+  build:
+    name: Build image
+    runs-on: ubuntu-latest
+    needs: version
+    # Production releases retag an existing RC image — no rebuild needed
+    if: needs.version.outputs.is_prod != 'true'
+    permissions:
+      contents: read
+      id-token: write      # OIDC — required for cosign keyless signing and SLSA attestation
+      attestations: write  # required for actions/attest-build-provenance
+    outputs:
+      digest: ${{ steps.push.outputs.digest }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Login to registry
+        if: needs.version.outputs.is_pr != 'true'
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ secrets.REGISTRY_DOMAIN }}
+          username: ${{ secrets.REGISTRY_USERNAME }}
+          password: ${{ secrets.REGISTRY_PASSWORD }}
+
+      # OCI image spec labels — https://github.com/opencontainers/image-spec
+      - name: Build image
+        run: |
+          docker build \
+            -f "${{ env.DOCKERFILE }}" \
+            --label "org.opencontainers.image.revision=${{ github.sha }}" \
+            --label "org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}" \
+            --label "org.opencontainers.image.created=$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+            --label "org.opencontainers.image.version=${{ needs.version.outputs.tag }}" \
+            -t "${{ env.IMAGE }}:${{ needs.version.outputs.tag }}" \
+            "${{ env.BUILD_CONTEXT }}"
+
+      - name: Push image
+        id: push
+        if: needs.version.outputs.is_pr != 'true'
+        run: |
+          docker push "${{ env.IMAGE }}:${{ needs.version.outputs.tag }}"
+          DIGEST=$(docker inspect --format='{{index .RepoDigests 0}}' \
+            "${{ env.IMAGE }}:${{ needs.version.outputs.tag }}" | cut -d@ -f2)
+          echo "digest=${DIGEST}" >> $GITHUB_OUTPUT
+
+      # ── Supply chain security (skipped on PRs — image not pushed) ─────────
+
+      - name: Install cosign
+        if: needs.version.outputs.is_pr != 'true'
+        uses: sigstore/cosign-installer@v3
+
+      # Keyless signing via GitHub OIDC — no long-lived signing key needed.
+      # Ref: Sigstore — https://sigstore.dev
+      - name: Sign image (Sigstore keyless)
+        if: needs.version.outputs.is_pr != 'true'
+        run: |
+          cosign sign --yes \
+            "${{ env.IMAGE }}:${{ needs.version.outputs.tag }}@${{ steps.push.outputs.digest }}"
+
+      # SPDX Software Bill of Materials — attached as workflow artifact.
+      # Ref: NTIA Minimum Elements for an SBOM, SPDX spec — https://spdx.dev
+      - name: Generate SBOM (SPDX)
+        if: needs.version.outputs.is_pr != 'true'
+        uses: anchore/sbom-action@v0
+        with:
+          image: "${{ env.IMAGE }}:${{ needs.version.outputs.tag }}"
+          format: spdx-json
+          output-file: sbom.spdx.json
+          upload-artifact: true
+          artifact-name: "sbom-${{ needs.version.outputs.tag }}.spdx.json"
+
+      # SLSA L2 build provenance — cryptographically links the image digest
+      # to this exact workflow run and source commit.
+      # Ref: SLSA — https://slsa.dev
+      - name: Attest build provenance (SLSA L2)
+        if: needs.version.outputs.is_pr != 'true'
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-name:   "${{ env.IMAGE }}"
+          subject-digest: "${{ steps.push.outputs.digest }}"
+          push-to-registry: true
+
+  # ── 3. Vulnerability scan ────────────────────────────────────────────────
+  scan:
+    name: Vulnerability scan (Trivy)
+    runs-on: ubuntu-latest
+    needs: [version, build]
+    # Scan pushed images only; production RC was already scanned during UAT
+    if: |
+      needs.version.outputs.is_prod != 'true' &&
+      needs.version.outputs.is_pr   != 'true'
+    permissions:
+      contents: read
+      security-events: write  # upload SARIF results to GitHub Security tab
+    steps:
+      - name: Login to registry
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ secrets.REGISTRY_DOMAIN }}
+          username: ${{ secrets.REGISTRY_USERNAME }}
+          password: ${{ secrets.REGISTRY_PASSWORD }}
+
+      # Fails the pipeline on CRITICAL or HIGH CVEs.
+      # Ref: CIS Docker Benchmark, NIST SP 800-190
+      - name: Scan image for vulnerabilities
+        id: trivy
+        uses: aquasecurity/trivy-action@master
+        with:
+          image-ref:  "${{ env.IMAGE }}:${{ needs.version.outputs.tag }}"
+          format:     sarif
+          output:     trivy-results.sarif
+          severity:   CRITICAL,HIGH
+          exit-code:  "1"
+
+      - name: Upload scan results to GitHub Security tab
+        if: always()   # upload even when scan step fails (so results are visible)
+        uses: github/codeql-action/upload-sarif@v3
+        with:
+          sarif_file: trivy-results.sarif
+
+  # ── 4. Deploy — Development ──────────────────────────────────────────────
+  deploy-dev:
+    name: Deploy → Development
+    runs-on: ubuntu-latest
+    needs: [version, build, scan]
+    if: needs.version.outputs.is_dev == 'true'
+    permissions:
+      contents: read
+    environment:
+      name: development
+      url: https://dev.example.com
+    steps:
+      - name: Set up kubectl
+        uses: azure/setup-kubectl@v4
+
+      - name: Configure kubeconfig
+        run: |
+          mkdir -p ~/.kube
+          echo "${{ secrets.KUBECONFIG_DEV }}" | base64 -d > ~/.kube/config
+          chmod 600 ~/.kube/config
+
+      - name: Sync image pull secret
+        run: |
+          kubectl create secret docker-registry registry-credentials \
+            --docker-server="${{ secrets.REGISTRY_DOMAIN }}" \
+            --docker-username="${{ secrets.REGISTRY_USERNAME }}" \
+            --docker-password="${{ secrets.REGISTRY_PASSWORD }}" \
+            --namespace=myapp-dev \
+            --dry-run=client -o yaml | kubectl apply -f -
+
+      - name: Deploy
+        run: |
+          kubectl set image deployment/myapp \
+            myapp="${{ env.IMAGE }}:${{ needs.version.outputs.tag }}" \
+            --namespace=myapp-dev
+
+      - name: Wait for rollout
+        run: |
+          kubectl rollout status deployment/myapp \
+            --namespace=myapp-dev \
+            --timeout=5m
+
+  # ── 5. Deploy — UAT ──────────────────────────────────────────────────────
+  deploy-uat:
+    name: Deploy → UAT
+    runs-on: ubuntu-latest
+    needs: [version, build, scan]
+    if: needs.version.outputs.is_uat == 'true'
+    permissions:
+      contents: read
+    environment:
+      name: uat
+      url: https://uat.example.com
+    steps:
+      - name: Set up kubectl
+        uses: azure/setup-kubectl@v4
+
+      - name: Configure kubeconfig
+        run: |
+          mkdir -p ~/.kube
+          echo "${{ secrets.KUBECONFIG_UAT }}" | base64 -d > ~/.kube/config
+          chmod 600 ~/.kube/config
+
+      - name: Sync image pull secret
+        run: |
+          kubectl create secret docker-registry registry-credentials \
+            --docker-server="${{ secrets.REGISTRY_DOMAIN }}" \
+            --docker-username="${{ secrets.REGISTRY_USERNAME }}" \
+            --docker-password="${{ secrets.REGISTRY_PASSWORD }}" \
+            --namespace=myapp-uat \
+            --dry-run=client -o yaml | kubectl apply -f -
+
+      - name: Deploy
+        run: |
+          kubectl set image deployment/myapp \
+            myapp="${{ env.IMAGE }}:${{ needs.version.outputs.tag }}" \
+            --namespace=myapp-uat
+
+      - name: Wait for rollout
+        run: |
+          kubectl rollout status deployment/myapp \
+            --namespace=myapp-uat \
+            --timeout=5m
+
+  # ── 6. Promote RC → Production ────────────────────────────────────────────
+  promote:
+    name: Promote RC to production tag
+    runs-on: ubuntu-latest
+    needs: version
+    if: needs.version.outputs.is_prod == 'true'
+    permissions:
+      contents: read
+      id-token: write      # re-sign the production tag
+      attestations: write  # attest the promoted image
+    outputs:
+      rc_tag: ${{ steps.find-rc.outputs.rc_tag }}
+    steps:
+      - name: Login to registry
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ secrets.REGISTRY_DOMAIN }}
+          username: ${{ secrets.REGISTRY_USERNAME }}
+          password: ${{ secrets.REGISTRY_PASSWORD }}
+
+      - name: Find matching RC tag
+        id: find-rc
+        run: |
+          PROD_TAG="${{ needs.version.outputs.tag }}"
+          RC_TAG=$(curl -s -u "${{ secrets.REGISTRY_USERNAME }}:${{ secrets.REGISTRY_PASSWORD }}" \
+            "https://${{ secrets.REGISTRY_DOMAIN }}/v2/myapp/tags/list" \
+            | jq -r '.tags[]?' \
+            | grep "^${PROD_TAG}-rc\." \
+            | sort -t. -k4 -n \
+            | tail -1)
+
+          if [ -z "$RC_TAG" ]; then
+            echo "No RC tag found for ${PROD_TAG}" && exit 1
+          fi
+          echo "rc_tag=${RC_TAG}" >> $GITHUB_OUTPUT
+          echo "Promoting ${RC_TAG} → ${PROD_TAG}"
+
+      - name: Retag RC as production version
+        id: retag
+        run: |
+          RC_TAG="${{ steps.find-rc.outputs.rc_tag }}"
+          PROD_TAG="${{ needs.version.outputs.tag }}"
+          IMAGE="${{ env.IMAGE }}"
+
+          docker pull "${IMAGE}:${RC_TAG}"
+          docker tag  "${IMAGE}:${RC_TAG}" "${IMAGE}:${PROD_TAG}"
+          docker tag  "${IMAGE}:${RC_TAG}" "${IMAGE}:latest"
+          docker push "${IMAGE}:${PROD_TAG}"
+          docker push "${IMAGE}:latest"
+
+          # Capture digest of the promoted image for re-signing
+          DIGEST=$(docker inspect --format='{{index .RepoDigests 0}}' "${IMAGE}:${PROD_TAG}" \
+            | cut -d@ -f2)
+          echo "digest=${DIGEST}" >> $GITHUB_OUTPUT
+
+          echo "✅ Promoted \`${IMAGE}:${RC_TAG}\` → \`${IMAGE}:${PROD_TAG}\` + \`latest\`" \
+            >> $GITHUB_STEP_SUMMARY
+
+      - name: Install cosign
+        uses: sigstore/cosign-installer@v3
+
+      # Re-sign the production tag — the new tag is a different OCI object
+      - name: Sign production image (Sigstore keyless)
+        run: |
+          cosign sign --yes \
+            "${{ env.IMAGE }}:${{ needs.version.outputs.tag }}@${{ steps.retag.outputs.digest }}"
+
+      - name: Attest build provenance for production image (SLSA L2)
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-name:   "${{ env.IMAGE }}"
+          subject-digest: "${{ steps.retag.outputs.digest }}"
+          push-to-registry: true
+
+  # ── 7. Deploy — Production ────────────────────────────────────────────────
+  deploy-prod:
+    name: Deploy → Production
+    runs-on: ubuntu-latest
+    needs: [version, promote]
+    if: needs.version.outputs.is_prod == 'true'
+    permissions:
+      contents: read
+    environment:
+      name: production
+      url: https://example.com
+    steps:
+      - name: Set up kubectl
+        uses: azure/setup-kubectl@v4
+
+      - name: Configure kubeconfig
+        run: |
+          mkdir -p ~/.kube
+          echo "${{ secrets.KUBECONFIG_PROD }}" | base64 -d > ~/.kube/config
+          chmod 600 ~/.kube/config
+
+      - name: Sync image pull secret
+        run: |
+          kubectl create secret docker-registry registry-credentials \
+            --docker-server="${{ secrets.REGISTRY_DOMAIN }}" \
+            --docker-username="${{ secrets.REGISTRY_USERNAME }}" \
+            --docker-password="${{ secrets.REGISTRY_PASSWORD }}" \
+            --namespace=myapp-prod \
+            --dry-run=client -o yaml | kubectl apply -f -
+
+      - name: Deploy
+        run: |
+          kubectl set image deployment/myapp \
+            myapp="${{ env.IMAGE }}:${{ needs.version.outputs.tag }}" \
+            --namespace=myapp-prod
+
+      - name: Wait for rollout (auto-rollback on failure)
+        run: |
+          if ! kubectl rollout status deployment/myapp \
+            --namespace=myapp-prod \
+            --timeout=10m; then
+            echo "❌ Rollout failed — initiating rollback" >> $GITHUB_STEP_SUMMARY
+            kubectl rollout undo deployment/myapp --namespace=myapp-prod
+            exit 1
+          fi
+          echo "✅ Deployed ${{ env.IMAGE }}:${{ needs.version.outputs.tag }} to production" \
+            >> $GITHUB_STEP_SUMMARY

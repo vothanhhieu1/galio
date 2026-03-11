@@ -2,7 +2,7 @@ REGISTRY_DIR := registry
 
 .PHONY: help up down logs restart status auth gc gc-dry retention backup \
         local-ca no-ui monitoring-up monitoring-down cron-up cron-down \
-        minio-console-up docs-dev docs-build
+        minio-console-up docs-dev docs-build install-skills
 
 help: ## Show available commands
 	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) \
@@ -72,3 +72,8 @@ docs-dev: ## Start VitePress dev server
 
 docs-build: ## Build VitePress docs
 	npm run docs:build
+
+# ── Skills ────────────────────────────────────────────────────────────────────
+
+install-skills: ## Install Claude Code skills to ~/.claude/skills/  usage: make install-skills [SKILL=name] [FORCE=1]
+	@bash scripts/install-skills.sh $(if $(FORCE),--force) $(SKILL)
