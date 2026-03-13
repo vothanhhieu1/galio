@@ -1,0 +1,28 @@
+version: '3.9'
+
+# vault-prod-02 — HA NODE 2 (10.0.6.11)
+# HashiCorp Vault with integrated Raft storage, AWS KMS auto-unseal
+
+services:
+  vault:
+    image: hashicorp/vault:1.16
+    container_name: veni-vault-prod-2
+    restart: unless-stopped
+    cap_add:
+      - IPC_LOCK
+    command: vault server -config=/vault/config/vault.hcl
+    ports:
+      - "8200:8200"
+      - "8201:8201"
+    volumes:
+      - vault_data:/vault/data
+      - ./config/vault-node2.hcl:/vault/config/vault.hcl:ro
+    healthcheck:
+      test: ["CMD", "vault", "status"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 15s
+
+volumes:
+  vault_data:

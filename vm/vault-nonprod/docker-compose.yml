@@ -1,0 +1,45 @@
+version: '3.9'
+
+# vault-nonprod-01 — SINGLE NODE (10.0.6.10)
+# HashiCorp Vault with integrated Raft storage
+
+services:
+  vault:
+    image: hashicorp/vault:1.16
+    container_name: veni-vault
+    restart: unless-stopped
+    cap_add:
+      - IPC_LOCK
+    environment:
+      VAULT_LOCAL_CONFIG: |
+        ui = true
+        disable_mlock = false
+
+        storage "raft" {
+          path    = "/vault/data"
+          node_id = "vault-nonprod-01"
+        }
+
+        listener "tcp" {
+          address     = "0.0.0.0:8200"
+          tls_disable = true
+        }
+
+        api_addr     = "http://10.0.6.10:8200"
+        cluster_addr = "http://10.0.6.10:8201"
+    command: vault server -config=/vault/config/vault.hcl
+    ports:
+      - "8200:8200"
+      - "8201:8201"
+    volumes:
+      - vault_data:/vault/data
+      - ./config/vault.hcl:/vault/config/vault.hcl:ro
+    healthcheck:
+      test: ["CMD", "vault", "status", "-address=http://localhost:8200"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 10s
+
+volumes:
+  vault_data:
