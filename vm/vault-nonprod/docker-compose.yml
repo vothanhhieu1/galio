@@ -1,6 +1,6 @@
 version: '3.9'
 
-# vault-nonprod-01 — SINGLE NODE (10.0.6.10)
+# vault-nonprod-01 — SINGLE NODE (10.106.5.236)
 # HashiCorp Vault with integrated Raft storage
 
 services:
@@ -25,8 +25,8 @@ services:
           tls_disable = true
         }
 
-        api_addr     = "http://10.0.6.10:8200"
-        cluster_addr = "http://10.0.6.10:8201"
+        api_addr     = "http://10.106.5.236:8200"
+        cluster_addr = "http://10.106.5.236:8201"
     command: vault server -config=/vault/config/vault.hcl
     ports:
       - "8200:8200"

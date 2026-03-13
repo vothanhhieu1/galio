@@ -11,5 +11,5 @@ listener "tcp" {
   tls_disable = true   # non-prod: TLS terminated at LB or internal only
 }
 
-api_addr     = "http://10.0.6.10:8200"
-cluster_addr = "http://10.0.6.10:8201"
+api_addr     = "http://10.106.5.236:8200"
+cluster_addr = "http://10.106.5.236:8201"

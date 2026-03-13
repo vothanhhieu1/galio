@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-VAULT_ADDR=${VAULT_ADDR:-"http://10.0.6.10:8200"}
+VAULT_ADDR=${VAULT_ADDR:-"http://10.106.5.236:8200"}
 export VAULT_ADDR
 
 SECRETS_DIR="$(cd "$(dirname "$0")/../secrets" && pwd)"
@@ -73,7 +73,7 @@ echo "==> Configuring PostgreSQL dynamic credentials..."
 vault write database/config/veni-postgres \
   plugin_name=postgresql-database-plugin \
   allowed_roles="shell-dev,shell-uat,hrm-dev,hrm-uat,sure-dev,sure-uat" \
-  connection_url="postgresql://{{username}}:{{password}}@10.0.3.10:5432/postgres?sslmode=disable" \
+  connection_url="postgresql://{{username}}:{{password}}@10.106.5.236:5432/postgres?sslmode=disable" \
   username="vault_dynamic_role" \
   password="CHANGE_ME"
 
