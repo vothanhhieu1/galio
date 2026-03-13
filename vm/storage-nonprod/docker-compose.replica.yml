@@ -34,7 +34,7 @@ services:
     ports:
       - "10.106.5.96:5432:5432"
     volumes:
-      - postgres_data:/var/lib/postgresql/data
+      - /opt/workspace/postgres_data:/var/lib/postgresql/data
     secrets:
       - postgres_password
     healthcheck:
@@ -59,7 +59,7 @@ services:
     ports:
       - "10.106.5.96:6379:6379"
     volumes:
-      - redis_data:/data
+      - /opt/workspace/redis_data:/data
     environment:
       REDIS_PASSWORD: ${REDIS_PASSWORD}
     healthcheck:
@@ -96,7 +96,7 @@ services:
       - "10.106.5.96:9000:9000"
       - "10.106.5.96:9001:9001"
     volumes:
-      - minio_data:/data1
+      - /opt/workspace/minio_data:/data1
     secrets:
       - minio_root_user
       - minio_root_password
@@ -115,11 +115,11 @@ volumes:
 
 secrets:
   postgres_password:
-    file: ./secrets/postgres_password
+    file: /opt/workspace/secrets/postgres_password
   minio_root_user:
-    file: ./secrets/minio_root_user
+    file: /opt/workspace/secrets/minio_root_user
   minio_root_password:
-    file: ./secrets/minio_root_password
+    file: /opt/workspace/secrets/minio_root_password
 
 networks:
   storage-net:
