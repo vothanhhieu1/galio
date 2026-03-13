@@ -11,6 +11,7 @@ services:
     environment:
       POSTGRES_PASSWORD_FILE: /run/secrets/postgres_password
       POSTGRES_USER: veni
+      POSTGRES_REPLICATION_PASSWORD: ${POSTGRES_REPLICATION_PASSWORD}
       # shell, hrm, sure, keycloak databases created by init script
     command: >
       postgres
