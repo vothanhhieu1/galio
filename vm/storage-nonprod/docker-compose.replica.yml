@@ -32,7 +32,7 @@ services:
           -c listen_addresses='*'
       "
     ports:
-      - "5432:5432"
+      - "10.0.3.11:5432:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
     secrets:
@@ -57,7 +57,7 @@ services:
       --appendonly yes
       --appendfsync everysec
     ports:
-      - "6379:6379"
+      - "10.0.3.11:6379:6379"
     volumes:
       - redis_data:/data
     environment:
@@ -76,7 +76,7 @@ services:
     restart: unless-stopped
     command: redis-sentinel /etc/redis/sentinel.conf
     ports:
-      - "26379:26379"
+      - "10.0.3.11:26379:26379"
     volumes:
       - ./sentinel/sentinel.conf:/etc/redis/sentinel.conf
     depends_on:
@@ -93,8 +93,8 @@ services:
       MINIO_ROOT_USER_FILE: /run/secrets/minio_root_user
       MINIO_ROOT_PASSWORD_FILE: /run/secrets/minio_root_password
     ports:
-      - "9000:9000"
-      - "9001:9001"
+      - "10.0.3.11:9000:9000"
+      - "10.0.3.11:9001:9001"
     volumes:
       - minio_data:/data1
     secrets:
