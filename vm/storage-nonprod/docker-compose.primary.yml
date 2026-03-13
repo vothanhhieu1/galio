@@ -20,9 +20,9 @@ services:
       -c hot_standby=on
       -c listen_addresses='*'
     ports:
-      - "10.0.3.10:5432:5432"
+      - "10.106.5.236:5432:5432"
     volumes:
-      - postgres_data:/var/lib/postgresql/data
+      - /opt/workspace/postgres_data:/var/lib/postgresql/data
       - ./init:/docker-entrypoint-initdb.d:ro
     secrets:
       - postgres_password
@@ -46,9 +46,9 @@ services:
       --save 900 1
       --save 300 10
     ports:
-      - "10.0.3.10:6379:6379"
+      - "10.106.5.236:6379:6379"
     volumes:
-      - redis_data:/data
+      - /opt/workspace/redis_data:/data
     environment:
       REDIS_PASSWORD: ${REDIS_PASSWORD}
     healthcheck:
@@ -65,7 +65,7 @@ services:
     restart: unless-stopped
     command: redis-sentinel /etc/redis/sentinel.conf
     ports:
-      - "10.0.3.10:26379:26379"
+      - "10.106.5.236:26379:26379"
     volumes:
       - ./sentinel/sentinel.conf:/etc/redis/sentinel.conf
     depends_on:
@@ -77,15 +77,15 @@ services:
     image: minio/minio:RELEASE.2024-03-15T01-07-19Z
     container_name: veni-minio-1
     restart: unless-stopped
-    command: server http://10.0.3.10/data1 http://10.0.3.11/data1 --console-address ":9001"
+    command: server http://10.106.5.236/data1 http://10.0.3.11/data1 --console-address ":9001"
     environment:
       MINIO_ROOT_USER_FILE: /run/secrets/minio_root_user
       MINIO_ROOT_PASSWORD_FILE: /run/secrets/minio_root_password
     ports:
-      - "10.0.3.10:9000:9000"
-      - "10.0.3.10:9001:9001"
+      - "10.106.5.236:9000:9000"
+      - "10.106.5.236:9001:9001"
     volumes:
-      - minio_data:/data1
+      - /opt/workspace/minio_data:/data1
     secrets:
       - minio_root_user
       - minio_root_password
@@ -104,11 +104,11 @@ volumes:
 
 secrets:
   postgres_password:
-    file: ./secrets/postgres_password
+    file: /opt/workspace/secrets/postgres_password
   minio_root_user:
-    file: ./secrets/minio_root_user
+    file: /opt/workspace/secrets/minio_root_user
   minio_root_password:
-    file: ./secrets/minio_root_password
+    file: /opt/workspace/secrets/minio_root_password
 
 networks:
   storage-net:
