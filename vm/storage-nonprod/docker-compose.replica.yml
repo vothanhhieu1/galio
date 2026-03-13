@@ -18,8 +18,10 @@ services:
       POSTGRES_REPLICATION_USER: replicator
       POSTGRES_REPLICATION_PASSWORD: ${POSTGRES_REPLICATION_PASSWORD}
     user: postgres
-    command: |
-      bash -c "
+    command:
+      - bash
+      - -c
+      - |
         if [ ! -f /var/lib/postgresql/data/PG_VERSION ]; then
           echo 'Cloning primary...'
           PGPASSWORD=$$POSTGRES_REPLICATION_PASSWORD pg_basebackup \
@@ -28,10 +30,7 @@ services:
             -D /var/lib/postgresql/data \
             -Fp -Xs -P -R
         fi
-        exec postgres \
-          -c hot_standby=on \
-          -c listen_addresses='*'
-      "
+        exec postgres -c hot_standby=on -c "listen_addresses=*"
     ports:
       - "10.106.5.96:5432:5432"
     volumes:
