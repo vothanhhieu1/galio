@@ -17,7 +17,8 @@ services:
       POSTGRES_PRIMARY_PORT: 5432
       POSTGRES_REPLICATION_USER: replicator
       POSTGRES_REPLICATION_PASSWORD: ${POSTGRES_REPLICATION_PASSWORD}
-    command: >
+    user: postgres
+    command: |
       bash -c "
         if [ ! -f /var/lib/postgresql/data/PG_VERSION ]; then
           echo 'Cloning primary...'
