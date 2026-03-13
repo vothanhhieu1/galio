@@ -1,20 +1,40 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-VAULT_ADDR=${VAULT_ADDR:-"http://10.106.5.236:8200"}
+VAULT_ADDR=${VAULT_ADDR:-"http://localhost:8200"}
 export VAULT_ADDR
 
-SECRETS_DIR="$(cd "$(dirname "$0")/../secrets" && pwd)"
+# Resolve secrets dir without requiring it to exist first
+SECRETS_DIR="$(dirname "$0")/../secrets"
+SECRETS_DIR="$(cd "$(dirname "$SECRETS_DIR")" && pwd)/$(basename "$SECRETS_DIR")"
 mkdir -p "$SECRETS_DIR"
 
+# Validate required env vars before doing anything
+if [[ -z "${VAULT_DB_PASSWORD:-}" ]]; then
+  echo "❌ VAULT_DB_PASSWORD is required (password for vault_dynamic_role in Postgres)"
+  echo "   Usage: VAULT_DB_PASSWORD=<password> bash init/vault-init.sh"
+  exit 1
+fi
+
+if [[ -z "${K8S_HOST:-}" ]]; then
+  echo "❌ K8S_HOST is required (Kubernetes API server URL)"
+  echo "   Usage: K8S_HOST=https://<api-server>:6443 bash init/vault-init.sh"
+  exit 1
+fi
+
 echo "==> Waiting for Vault to be ready..."
-until vault status -address="$VAULT_ADDR" 2>/dev/null | grep -q "Initialized"; do
+until vault status 2>/dev/null | grep -q "Initialized"; do
   sleep 2
 done
 
-# Check if already initialized
-if vault status -address="$VAULT_ADDR" 2>/dev/null | grep -q "Initialized.*true"; then
+# Initialize if not already done
+if vault status 2>/dev/null | grep -q "Initialized.*true"; then
   echo "  Vault is already initialized. Skipping init step."
+  if [[ ! -f "$SECRETS_DIR/init-output.json" ]]; then
+    echo "❌ Vault already initialized but $SECRETS_DIR/init-output.json not found."
+    echo "   Provide it manually to continue."
+    exit 1
+  fi
 else
   echo "==> Initializing Vault..."
   vault operator init \
@@ -37,11 +57,11 @@ done
 export VAULT_TOKEN="$ROOT_TOKEN"
 
 echo "==> Enabling secrets engines..."
-vault secrets enable -path=secret kv-v2     || echo "  kv-v2 already enabled"
-vault secrets enable database                || echo "  database already enabled"
+vault secrets enable -path=secret kv-v2  || echo "  kv-v2 already enabled"
+vault secrets enable database             || echo "  database already enabled"
 
 echo "==> Enabling auth methods..."
-vault auth enable kubernetes                 || echo "  kubernetes auth already enabled"
+vault auth enable kubernetes              || echo "  kubernetes auth already enabled"
 
 echo "==> Writing veni-app policy..."
 vault policy write veni-app - <<'POLICY'
@@ -61,7 +81,7 @@ POLICY
 
 echo "==> Configuring Kubernetes auth..."
 vault write auth/kubernetes/config \
-  kubernetes_host="https://kubernetes.default.svc:443"
+  kubernetes_host="$K8S_HOST"
 
 vault write auth/kubernetes/role/veni-app \
   bound_service_account_names="shell-api,hrm-api,sure-api,keycloak,eso-vault-auth" \
@@ -75,7 +95,7 @@ vault write database/config/veni-postgres \
   allowed_roles="shell-dev,shell-uat,hrm-dev,hrm-uat,sure-dev,sure-uat" \
   connection_url="postgresql://{{username}}:{{password}}@10.106.5.236:5432/postgres?sslmode=disable" \
   username="vault_dynamic_role" \
-  password="CHANGE_ME"
+  password="$VAULT_DB_PASSWORD"
 
 echo "==> Creating database roles..."
 for svc in shell hrm sure; do
