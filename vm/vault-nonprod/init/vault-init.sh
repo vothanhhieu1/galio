@@ -5,8 +5,13 @@ VAULT_ADDR=${VAULT_ADDR:-"http://localhost:8200"}
 VAULT_CONTAINER=${VAULT_CONTAINER:-"veni-vault"}
 export VAULT_ADDR
 
-# Run vault CLI inside the Docker container
-vault() { docker exec "$VAULT_CONTAINER" vault "$@"; }
+# Run vault CLI inside the Docker container, forwarding auth env vars
+vault() {
+  docker exec \
+    -e VAULT_ADDR="$VAULT_ADDR" \
+    -e VAULT_TOKEN="${VAULT_TOKEN:-}" \
+    "$VAULT_CONTAINER" vault "$@"
+}
 
 # Resolve secrets dir without requiring it to exist first
 SECRETS_DIR="$(dirname "$0")/../secrets"
@@ -58,7 +63,9 @@ ROOT_TOKEN=$(jq -r '.root_token' "$SECRETS_DIR/init-output.json")
 echo "==> Unsealing Vault (3 of 5 keys)..."
 for i in 0 1 2; do
   KEY=$(jq -r ".unseal_keys_b64[$i]" "$SECRETS_DIR/init-output.json")
-  vault operator unseal "$KEY"
+  echo "$KEY" | docker exec -i \
+    -e VAULT_ADDR="$VAULT_ADDR" \
+    "$VAULT_CONTAINER" vault operator unseal -
 done
 
 export VAULT_TOKEN="$ROOT_TOKEN"
