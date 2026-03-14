@@ -63,9 +63,9 @@ ROOT_TOKEN=$(jq -r '.root_token' "$SECRETS_DIR/init-output.json")
 echo "==> Unsealing Vault (3 of 5 keys)..."
 for i in 0 1 2; do
   KEY=$(jq -r ".unseal_keys_b64[$i]" "$SECRETS_DIR/init-output.json")
-  echo "$KEY" | docker exec -i \
+  docker exec \
     -e VAULT_ADDR="$VAULT_ADDR" \
-    "$VAULT_CONTAINER" vault operator unseal -
+    "$VAULT_CONTAINER" vault operator unseal "$KEY"
 done
 
 export VAULT_TOKEN="$ROOT_TOKEN"
