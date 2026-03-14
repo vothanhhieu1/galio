@@ -2,7 +2,11 @@
 set -euo pipefail
 
 VAULT_ADDR=${VAULT_ADDR:-"http://localhost:8200"}
+VAULT_CONTAINER=${VAULT_CONTAINER:-"veni-vault"}
 export VAULT_ADDR
+
+# Run vault CLI inside the Docker container
+vault() { docker exec "$VAULT_CONTAINER" vault "$@"; }
 
 # Resolve secrets dir without requiring it to exist first
 SECRETS_DIR="$(dirname "$0")/../secrets"
@@ -23,12 +27,15 @@ if [[ -z "${K8S_HOST:-}" ]]; then
 fi
 
 echo "==> Waiting for Vault to be ready..."
-until vault status 2>/dev/null | grep -q "Initialized"; do
+until curl -sf "${VAULT_ADDR}/v1/sys/health" -o /dev/null --max-time 2; do
+  echo "  Vault not ready, retrying..."
   sleep 2
 done
+echo "  Vault is up."
 
 # Initialize if not already done
-if vault status 2>/dev/null | grep -q "Initialized.*true"; then
+VAULT_INITIALIZED=$(curl -s "${VAULT_ADDR}/v1/sys/health" | grep -o '"initialized":[a-z]*' | cut -d: -f2)
+if [[ "$VAULT_INITIALIZED" == "true" ]]; then
   echo "  Vault is already initialized. Skipping init step."
   if [[ ! -f "$SECRETS_DIR/init-output.json" ]]; then
     echo "❌ Vault already initialized but $SECRETS_DIR/init-output.json not found."
